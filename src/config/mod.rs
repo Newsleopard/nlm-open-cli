@@ -7,7 +7,7 @@
 //!
 //! # Load priority (highest wins)
 //!
-//! 1. Environment variables: `NL_EDM_API_KEY`, `NL_SN_API_KEY`, `NL_FORMAT`
+//! 1. CLI flag (`--mcp-access-token`) / Environment variables: `NL_EDM_API_KEY`, `NL_SN_API_KEY`, `NL_FORMAT`, `NL_MCP_URL`, `NL_MCP_ACCESS_TOKEN`
 //! 2. Named profile section (`--profile <name>`)
 //! 3. `[default]` profile section
 
@@ -41,6 +41,8 @@ pub struct Profile {
     pub default_format: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mcp_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_access_token: Option<String>,
 }
 
 impl Profile {
@@ -59,6 +61,13 @@ impl Profile {
             None => "(not set)".to_string(),
         }
     }
+
+    fn masked_mcp_access_token(&self) -> String {
+        match &self.mcp_access_token {
+            Some(token) => mask_value(token),
+            None => "(not set)".to_string(),
+        }
+    }
 }
 
 /// Resolved configuration after merging profile values with env var overrides.
@@ -71,6 +80,7 @@ pub struct ResolvedConfig {
     #[allow(dead_code)]
     pub default_format: String,
     mcp_url: Option<String>,
+    mcp_access_token: Option<String>,
 }
 
 impl ResolvedConfig {
@@ -99,6 +109,11 @@ impl ResolvedConfig {
         self.mcp_url
             .as_deref()
             .unwrap_or(crate::client::mcp::DEFAULT_MCP_URL)
+    }
+
+    /// Returns the configured MCP OAuth 2.1 Bearer access token, if set.
+    pub fn mcp_access_token(&self) -> Option<&str> {
+        self.mcp_access_token.as_deref()
     }
 }
 
@@ -143,6 +158,7 @@ pub fn load(profile_name: &str) -> Result<ResolvedConfig, NlError> {
     let mut sn_api_key: Option<String> = None;
     let mut default_format: Option<String> = None;
     let mut mcp_url: Option<String> = None;
+    let mut mcp_access_token: Option<String> = None;
 
     // Layer 1: [default] profile.
     if let Some(default_profile) = config_file.profiles.get("default") {
@@ -150,6 +166,7 @@ pub fn load(profile_name: &str) -> Result<ResolvedConfig, NlError> {
         sn_api_key = default_profile.sn_api_key.clone();
         default_format = default_profile.default_format.clone();
         mcp_url = default_profile.mcp_url.clone();
+        mcp_access_token = default_profile.mcp_access_token.clone();
     }
 
     // Layer 2: Named profile (if not "default").
@@ -159,6 +176,7 @@ pub fn load(profile_name: &str) -> Result<ResolvedConfig, NlError> {
             sn_api_key = profile.sn_api_key.clone().or(sn_api_key);
             default_format = profile.default_format.clone().or(default_format);
             mcp_url = profile.mcp_url.clone().or(mcp_url);
+            mcp_access_token = profile.mcp_access_token.clone().or(mcp_access_token);
         }
         // It's not an error if a profile doesn't exist in the file —
         // env vars may provide the keys.
@@ -185,12 +203,18 @@ pub fn load(profile_name: &str) -> Result<ResolvedConfig, NlError> {
             mcp_url = Some(val);
         }
     }
+    if let Ok(val) = std::env::var("NL_MCP_ACCESS_TOKEN") {
+        if !val.trim().is_empty() {
+            mcp_access_token = Some(val);
+        }
+    }
 
     Ok(ResolvedConfig {
         edm_api_key,
         sn_api_key,
         default_format: default_format.unwrap_or_else(|| "json".to_string()),
         mcp_url,
+        mcp_access_token,
     })
 }
 
@@ -258,6 +282,7 @@ pub fn init_interactive() -> Result<(), NlError> {
         },
         default_format: Some(format_options[format_idx].to_string()),
         mcp_url: None,
+        mcp_access_token: None,
     };
 
     // Load existing config (or start fresh) and upsert the default profile.
@@ -274,7 +299,7 @@ pub fn init_interactive() -> Result<(), NlError> {
 
 /// Sets a single config value within a profile.
 ///
-/// Valid keys: `edm_api_key`, `sn_api_key`, `default_format`.
+/// Valid keys: `edm_api_key`, `sn_api_key`, `default_format`, `mcp_url`, `mcp_access_token`.
 /// If `profile` is `None`, defaults to `"default"`.
 pub fn set_value(key: &str, value: &str, profile: Option<&str>) -> Result<(), NlError> {
     let profile_name = profile.unwrap_or("default");
@@ -295,9 +320,10 @@ pub fn set_value(key: &str, value: &str, profile: Option<&str>) -> Result<(), Nl
             prof.default_format = Some(value.to_string());
         }
         "mcp_url" => prof.mcp_url = Some(value.to_string()),
+        "mcp_access_token" => prof.mcp_access_token = Some(value.to_string()),
         _ => {
             return Err(NlError::Validation(format!(
-                "Unknown config key '{key}'. Valid keys: edm_api_key, sn_api_key, default_format, mcp_url"
+                "Unknown config key '{key}'. Valid keys: edm_api_key, sn_api_key, default_format, mcp_url, mcp_access_token"
             )));
         }
     }
@@ -305,9 +331,9 @@ pub fn set_value(key: &str, value: &str, profile: Option<&str>) -> Result<(), Nl
     save(&config)
 }
 
-/// Gets a config value, masking API keys for security.
+/// Gets a config value, masking API keys and tokens for security.
 ///
-/// API keys are displayed as `****...` followed by the last 2 characters.
+/// Credentials are displayed as `****...` followed by the last 2 characters.
 /// If `profile` is `None`, defaults to `"default"`.
 pub fn get_value(key: &str, profile: Option<&str>) -> Result<String, NlError> {
     let profile_name = profile.unwrap_or("default");
@@ -328,9 +354,10 @@ pub fn get_value(key: &str, profile: Option<&str>) -> Result<String, NlError> {
             .mcp_url
             .clone()
             .unwrap_or_else(|| "(not set)".to_string()),
+        "mcp_access_token" => prof.masked_mcp_access_token(),
         _ => {
             return Err(NlError::Validation(format!(
-                "Unknown config key '{key}'. Valid keys: edm_api_key, sn_api_key, default_format, mcp_url"
+                "Unknown config key '{key}'. Valid keys: edm_api_key, sn_api_key, default_format, mcp_url, mcp_access_token"
             )));
         }
     };
@@ -338,7 +365,7 @@ pub fn get_value(key: &str, profile: Option<&str>) -> Result<String, NlError> {
     Ok(value)
 }
 
-/// Lists all profiles and their settings (with masked API keys).
+/// Lists all profiles and their settings (with masked API keys and tokens).
 pub fn list_all() -> Result<String, NlError> {
     let config = load_file()?;
     if config.profiles.is_empty() {
@@ -354,16 +381,19 @@ pub fn list_all() -> Result<String, NlError> {
         output.push_str(&format!("[{name}]\n"));
 
         let edm_display = prof.masked_edm_api_key();
-        output.push_str(&format!("  edm_api_key    = {edm_display}\n"));
+        output.push_str(&format!("  edm_api_key      = {edm_display}\n"));
 
         let sn_display = prof.masked_sn_api_key();
-        output.push_str(&format!("  sn_api_key     = {sn_display}\n"));
+        output.push_str(&format!("  sn_api_key       = {sn_display}\n"));
 
         let format_display = prof.default_format.as_deref().unwrap_or("(not set)");
-        output.push_str(&format!("  default_format = {format_display}\n"));
+        output.push_str(&format!("  default_format   = {format_display}\n"));
 
         let mcp_display = prof.mcp_url.as_deref().unwrap_or("(not set)");
-        output.push_str(&format!("  mcp_url        = {mcp_display}\n"));
+        output.push_str(&format!("  mcp_url          = {mcp_display}\n"));
+
+        let mcp_token_display = prof.masked_mcp_access_token();
+        output.push_str(&format!("  mcp_access_token = {mcp_token_display}\n"));
 
         output.push('\n');
     }
@@ -460,6 +490,7 @@ mod tests {
                 sn_api_key: Some("sn-key-456".to_string()),
                 default_format: Some("json".to_string()),
                 mcp_url: None,
+                mcp_access_token: Some("mcp-oauth-token-789".to_string()),
             },
         );
         config.profiles.insert(
@@ -469,6 +500,7 @@ mod tests {
                 sn_api_key: None,
                 default_format: Some("table".to_string()),
                 mcp_url: None,
+                mcp_access_token: None,
             },
         );
 
@@ -481,10 +513,15 @@ mod tests {
             Some("edm-key-123")
         );
         assert_eq!(
+            parsed.profiles["default"].mcp_access_token.as_deref(),
+            Some("mcp-oauth-token-789")
+        );
+        assert_eq!(
             parsed.profiles["staging"].default_format.as_deref(),
             Some("table")
         );
         assert!(parsed.profiles["staging"].sn_api_key.is_none());
+        assert!(parsed.profiles["staging"].mcp_access_token.is_none());
     }
 
     #[test]
@@ -525,6 +562,7 @@ default_format = "table"
             sn_api_key: None,
             default_format: "json".to_string(),
             mcp_url: None,
+            mcp_access_token: None,
         };
         assert_eq!(config.edm_api_key().unwrap(), "test-key");
     }
@@ -536,6 +574,7 @@ default_format = "table"
             sn_api_key: None,
             default_format: "json".to_string(),
             mcp_url: None,
+            mcp_access_token: None,
         };
         let err = config.edm_api_key().unwrap_err();
         assert_eq!(err.exit_code(), 3);
@@ -549,6 +588,7 @@ default_format = "table"
             sn_api_key: Some("sn-key".to_string()),
             default_format: "json".to_string(),
             mcp_url: None,
+            mcp_access_token: None,
         };
         assert_eq!(config.sn_api_key().unwrap(), "sn-key");
     }
@@ -560,6 +600,7 @@ default_format = "table"
             sn_api_key: None,
             default_format: "json".to_string(),
             mcp_url: None,
+            mcp_access_token: None,
         };
         let err = config.sn_api_key().unwrap_err();
         assert_eq!(err.exit_code(), 3);
@@ -582,12 +623,14 @@ default_format = "table"
                 sn_api_key: None,
                 default_format: Some("json".to_string()),
                 mcp_url: None,
+                mcp_access_token: Some("oauth-bearer-xyz".to_string()),
             },
         );
 
         let profile = &config.profiles["default"];
         let masked = profile.masked_edm_api_key();
         assert_eq!(masked, "****...bc");
+        assert_eq!(profile.masked_mcp_access_token(), "****...yz");
     }
 
     #[test]
@@ -597,11 +640,13 @@ default_format = "table"
             sn_api_key: None,
             default_format: None,
             mcp_url: None,
+            mcp_access_token: None,
         };
         let toml_str = toml::to_string(&profile).unwrap();
         assert!(toml_str.contains("edm_api_key"));
         assert!(!toml_str.contains("sn_api_key"));
         assert!(!toml_str.contains("default_format"));
+        assert!(!toml_str.contains("mcp_access_token"));
     }
 
     #[test]
@@ -627,13 +672,16 @@ default_format = "table"
         // Temporarily set env vars and verify they take priority.
         let original_edm = std::env::var("NL_EDM_API_KEY").ok();
         let original_sn = std::env::var("NL_SN_API_KEY").ok();
+        let original_mcp_token = std::env::var("NL_MCP_ACCESS_TOKEN").ok();
 
         std::env::set_var("NL_EDM_API_KEY", "env-edm-key");
         std::env::set_var("NL_SN_API_KEY", "env-sn-key");
+        std::env::set_var("NL_MCP_ACCESS_TOKEN", "env-mcp-oauth-token");
 
         let resolved = load("default").unwrap();
         assert_eq!(resolved.edm_api_key().unwrap(), "env-edm-key");
         assert_eq!(resolved.sn_api_key().unwrap(), "env-sn-key");
+        assert_eq!(resolved.mcp_access_token(), Some("env-mcp-oauth-token"));
 
         // Restore original env.
         match original_edm {
@@ -643,6 +691,10 @@ default_format = "table"
         match original_sn {
             Some(v) => std::env::set_var("NL_SN_API_KEY", v),
             None => std::env::remove_var("NL_SN_API_KEY"),
+        }
+        match original_mcp_token {
+            Some(v) => std::env::set_var("NL_MCP_ACCESS_TOKEN", v),
+            None => std::env::remove_var("NL_MCP_ACCESS_TOKEN"),
         }
     }
 
@@ -661,6 +713,7 @@ default_format = "table"
             sn_api_key: None,
             default_format: "json".to_string(),
             mcp_url: None,
+            mcp_access_token: None,
         };
         assert_eq!(resolved.default_format, "json");
     }
@@ -679,9 +732,11 @@ default_format = "table"
             sn_api_key: None,
             default_format: None,
             mcp_url: None,
+            mcp_access_token: None,
         };
         assert_eq!(profile.masked_edm_api_key(), "(not set)");
         assert_eq!(profile.masked_sn_api_key(), "(not set)");
+        assert_eq!(profile.masked_mcp_access_token(), "(not set)");
     }
 
     #[test]
@@ -691,9 +746,11 @@ default_format = "table"
             sn_api_key: Some("sn-key-xyz".to_string()),
             default_format: None,
             mcp_url: None,
+            mcp_access_token: Some("oauth-token-99".to_string()),
         };
         assert_eq!(profile.masked_edm_api_key(), "****...bc");
         assert_eq!(profile.masked_sn_api_key(), "****...yz");
+        assert_eq!(profile.masked_mcp_access_token(), "****...99");
     }
 
     #[test]

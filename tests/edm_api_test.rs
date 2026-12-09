@@ -536,6 +536,19 @@ async fn test_trigger_automation() {
     Mock::given(method("POST"))
         .and(path("/v1/automation/event"))
         .and(header("x-api-key", TEST_API_KEY))
+        .and(body_json(json!({
+            "workflow": "AUTO001",
+            "event": "TRIGGER",
+            "recipients": [
+                {
+                    "name": "Alice",
+                    "address": "alice@example.com",
+                    "variables": {
+                        "order_id": "12345"
+                    }
+                }
+            ]
+        })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "status": "triggered"
         })))
@@ -545,7 +558,8 @@ async fn test_trigger_automation() {
 
     let edm = EdmClient::new_with_base_url(&api_client, TEST_API_KEY, &server.uri());
     let request = AutomationTriggerRequest {
-        event: "order_complete".into(),
+        workflow: "AUTO001".into(),
+        event: "TRIGGER".into(),
         recipients: vec![AutomationRecipient {
             name: "Alice".into(),
             address: "alice@example.com".into(),

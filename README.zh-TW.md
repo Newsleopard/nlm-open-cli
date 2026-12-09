@@ -50,10 +50,10 @@
 npm install -g @newsleopard/nlm-cli
 ```
 
-### Cargo
+### Cargo（從 Git 安裝）
 
 ```bash
-cargo install nlm-cli
+cargo install --git https://github.com/Newsleopard/nlm-open-cli
 ```
 
 ### GitHub Releases
@@ -137,9 +137,10 @@ nlm edm contacts list-groups --format table
 |----------|------|----------|
 | 互動式使用（本地開發） | 設定檔 | `nlm config init` |
 | CI/CD 或容器環境 | 環境變數 | `export NL_EDM_API_KEY="..."` |
+| MCP 指令（`nlm mcp`） | OAuth 2.1 Bearer Token | `export NL_MCP_ACCESS_TOKEN="..."` 或 `--mcp-access-token "..."` |
 | 多環境切換 | Profile | `nlm config set edm_api_key "..." --profile staging` |
 
-**認證優先順序：** 環境變數 > CLI flag > Profile 設定 > `[default]` section。
+**認證優先順序：** CLI flag（`--mcp-access-token`）> 環境變數 > Profile 設定 > `[default]` section。
 
 ### 設定檔
 
@@ -160,22 +161,26 @@ sn_api_key = "staging-sn-key"
 
 | 變數 | 用途 |
 |------|------|
-| `NL_EDM_API_KEY` | EDM API Key |
-| `NL_SN_API_KEY` | Surenotify API Key |
+| `NL_EDM_API_KEY` | EDM API Key（用於 `nlm edm` REST 指令） |
+| `NL_SN_API_KEY` | Surenotify API Key（用於 `nlm sn` REST 指令） |
+| `NL_MCP_ACCESS_TOKEN` | 短期有效的 MCP OAuth 2.1 Bearer Access Token（用於 `nlm mcp` 與 MCP 智慧分析子指令） |
 | `NL_PROFILE` | 啟用的 Profile 名稱（預設：`default`） |
 | `NL_FORMAT` | 預設輸出格式（預設：`json`） |
-| `NL_MCP_URL` | MCP 伺服器基底 URL（預設：`https://mcp.newsleopard.com`；`nlm` 會使用 `/mcp` endpoint） |
+| `NL_MCP_URL` | MCP 伺服器基底 URL（預設：`https://mcp.newsleopard.com`；帶 Bearer Token 連線非本機位址時強制要求 HTTPS） |
 
-公開的 MCP endpoints：
+公開的 MCP endpoints（僅接受 OAuth 2.1 `Authorization: Bearer <token>`，不接受 `x-api-key`）：
 
 - `https://mcp.newsleopard.com/mcp` — `nlm mcp` 使用的 JSON-RPC endpoint
-- `https://mcp.newsleopard.com/sse` — 給相容的 MCP client 使用的 SSE endpoint
+- `https://mcp.newsleopard.com/sse` — 僅支援 POST 的 SSE 回應路徑
+
+> **MCP Token 說明：** `nlm` 目前不內建瀏覽器 OAuth 登入或自動更新（refresh）機制；由 `https://mcp.newsleopard.com` OAuth 2.1 核發的 Access Token 具時效性，過期後會回傳 HTTP `401`（建議透過環境變數 `NL_MCP_ACCESS_TOKEN` 或 `--mcp-access-token` 帶入，不建議當作長期憑證寫入 `config.toml`）。一般 CLI、腳本與 CI/CD 使用情境請直接使用搭配 `NL_EDM_API_KEY`／`NL_SN_API_KEY` 的 `nlm edm ...` 與 `nlm sn ...` REST 指令。
 
 ## 全域參數
 
 ```
 --format <json|table|yaml|csv>   輸出格式（預設: json，env: NL_FORMAT）
 --profile <NAME>                 設定檔 Profile（預設: default，env: NL_PROFILE）
+--mcp-access-token <TOKEN>       MCP OAuth 2.1 Bearer Access Token（覆寫 NL_MCP_ACCESS_TOKEN）
 --dry-run                        預覽請求而不執行
 --page-all                       串流分頁結果為 NDJSON（每行一個 JSON 物件）
 -v, --verbose                    顯示請求/回應詳情（可疊加: -vv）

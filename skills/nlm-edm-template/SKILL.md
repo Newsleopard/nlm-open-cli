@@ -66,6 +66,6 @@ nlm edm template save --campaign-sn CAM12345 --name 'Monthly Newsletter Template
 
 ## Notes
 
-- The `save` command requires an MCP connection (`NL_MCP_URL`).
+- The `save` command invokes MCP and requires an OAuth 2.1 Bearer access token (`NL_MCP_ACCESS_TOKEN` or `--mcp-access-token`); `list` and `get` use `NL_EDM_API_KEY` directly.
 - Templates saved via MCP are available for future campaigns.
 

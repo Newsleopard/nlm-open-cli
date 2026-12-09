@@ -118,10 +118,16 @@ EXAMPLE:\n  \
 
     // ── MCP-backed commands ─────────────────────────────
     /// Top-performing contact lists ranked by engagement (via MCP)
-    #[command(after_long_help = "EXAMPLE:\n  nlm edm contacts top-lists --limit 5")]
+    #[command(
+        after_long_help = "EXAMPLE:\n  nlm edm contacts top-lists --limit 5 --min-subscribers 100"
+    )]
     TopLists {
         /// Maximum number of lists to return
         #[arg(long)]
         limit: Option<u32>,
+
+        /// Minimum subscriber count filter
+        #[arg(long)]
+        min_subscribers: Option<u32>,
     },
 }

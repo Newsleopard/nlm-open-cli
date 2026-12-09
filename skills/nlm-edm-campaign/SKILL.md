@@ -101,13 +101,20 @@ replaced by:
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
-| `--sn` | Yes | Campaign SN |
+| `--lists` | Yes | Comma-separated target contact list SNs to validate |
+| `--from-address` | No | Optional sender email address to validate |
 
 ### find (MCP)
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
-| `<query>` | Yes | Search query (positional argument) |
+| `<query>` / `--keyword` | No | Campaign name keyword (substring match) |
+| `--status` | No | Status filter: `DRAFT`, `PENDING`, or `COMPLETE` (default: `COMPLETE`) |
+| `--channel` | No | Channel filter: `MAIL` or `SMS` |
+| `--start-date` | No | Start date (`YYYY-MM-DD`) |
+| `--end-date` | No | End date (`YYYY-MM-DD`) |
+| `--page` | No | Page number (0-indexed) |
+| `--size` | No | Results per page |
 
 ### best-time (MCP)
 
@@ -151,11 +158,11 @@ nlm edm campaign analyze --sn CAM12345
 # Compare campaigns
 nlm edm campaign compare --sns CAM001 CAM002 CAM003
 
-# Pre-flight check
-nlm edm campaign preflight --sn CAM12345
+# Pre-flight check before creating a campaign
+nlm edm campaign preflight --lists L1,L2 --from-address news@acme.com
 
 # Search campaigns
-nlm edm campaign find "March newsletter"
+nlm edm campaign find "March newsletter" --status COMPLETE
 
 # Best send time
 nlm edm campaign best-time
@@ -166,6 +173,7 @@ nlm edm campaign best-time
 - EDM uses `${FIELD_NAME}` variable syntax in subject and content. The CLI
   will warn if it detects Surenotify `{{variable}}` syntax.
 - MCP commands (`analyze`, `compare`, `preflight`, `find`, `best-time`)
-  require an MCP connection configured via `NL_MCP_URL`.
+  require an OAuth 2.1 Bearer access token (`NL_MCP_ACCESS_TOKEN` or `--mcp-access-token`);
+  direct REST commands (`submit`, `submit-once`, `status`, `pause`, `delete`) use `NL_EDM_API_KEY`.
 - The `compare` command accepts 2 to 5 campaign SNs.
 

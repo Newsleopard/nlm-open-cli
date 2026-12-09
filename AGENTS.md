@@ -5,8 +5,9 @@ CLI for the Newsleopard email marketing (EDM) API and Surenotify transactional m
 ## Quick Setup
 
 ```bash
-# Install
-brew install newsleopard/tap/nlm   # or: cargo install nlm-cli
+# Install (npm, pre-built binary from GitHub Releases, or build from git)
+npm install -g @newsleopard/nlm-cli
+# or: cargo install --git https://github.com/Newsleopard/nlm-open-cli
 
 # Configure (interactive)
 nlm config init
@@ -14,6 +15,7 @@ nlm config init
 # Or via environment variables (no config file needed)
 export NL_EDM_API_KEY="your-edm-key"
 export NL_SN_API_KEY="your-sn-key"
+export NL_MCP_ACCESS_TOKEN="your-oauth-access-token"  # Required for nlm mcp & MCP-backed smart commands
 
 # Verify
 nlm edm account balance
@@ -39,8 +41,8 @@ nlm edm account balance
 | `nlm edm campaign status --sn SN` | Check campaign status |
 | `nlm edm campaign analyze --sn SN` | AI-powered analysis (MCP) |
 | `nlm edm campaign compare --sns SN1 SN2` | Compare campaigns side by side (MCP) |
-| `nlm edm campaign preflight --sn SN` | Pre-send validation (MCP) |
-| `nlm edm campaign find "query"` | Search campaigns (MCP) |
+| `nlm edm campaign preflight --lists L1,L2 [--from-address A]` | Pre-send validation (MCP) |
+| `nlm edm campaign find [KEYWORD] [--status S]` | Search campaigns (MCP) |
 | `nlm edm campaign best-time` | Best send time recommendation (MCP) |
 | `nlm edm ab-test submit ...` | Submit A/B test campaign |
 | `nlm edm ab-test submit-once ...` | One-time A/B test from file |
@@ -52,8 +54,8 @@ nlm edm account balance
 | `nlm edm report clicks --sn SN` | Per-link click breakdown (MCP) |
 | `nlm edm template list` | List all templates |
 | `nlm edm template get --id ID` | Get template by ID |
-| `nlm edm template save --sn SN --name NAME` | Save campaign as template (MCP) |
-| `nlm edm automation trigger --script-sn SN --event E --recipients R` | Trigger automation |
+| `nlm edm template save --campaign-sn SN --name NAME` | Save campaign as template (MCP) |
+| `nlm edm automation trigger --workflow WF --event TRIGGER\|TERMINATE --recipients R` | Trigger or stop automation |
 | `nlm edm account balance` | Check email/SMS credits |
 
 ### Surenotify API — Transactional Messaging (14 endpoints)
@@ -121,6 +123,7 @@ nlm edm account balance
 | ---- | ----------- | ------- |
 | `--format json\|table\|yaml\|csv` | Output format | `json` |
 | `--profile NAME` | Config profile | `default` |
+| `--mcp-access-token TOKEN` | OAuth 2.1 Bearer token for MCP commands | unset |
 | `--dry-run` | Preview HTTP request without executing | off |
 | `-v` / `-vv` | Verbose output (summary / full) | off |
 | `-q` | Quiet mode (errors only) | off |
@@ -136,18 +139,21 @@ nlm edm account balance
 
 | Variable | Description | Overrides |
 | -------- | ----------- | --------- |
-| `NL_EDM_API_KEY` | EDM API key | config file |
-| `NL_SN_API_KEY` | Surenotify API key | config file |
-| `NL_FORMAT` | Default output format | `--format` flag |
-| `NL_PROFILE` | Active profile name | `--profile` flag |
+| `NL_EDM_API_KEY` | EDM API key (`nlm edm` REST commands) | config file |
+| `NL_SN_API_KEY` | Surenotify API key (`nlm sn` REST commands) | config file |
+| `NL_MCP_ACCESS_TOKEN` | OAuth 2.1 Bearer access token for MCP commands | config file (overridden by `--mcp-access-token`) |
+| `NL_FORMAT` | Default output format | config file (overridden by `--format`) |
+| `NL_PROFILE` | Active profile name | default profile (overridden by `--profile`) |
 | `NL_MCP_URL` | MCP server base URL (`nlm` uses the `/mcp` endpoint) | config file |
 
-**Precedence**: env var > CLI flag > profile setting > default
+**Precedence**: CLI flag (`--mcp-access-token`) > env var > profile setting > default
 
-Published MCP endpoints:
+Published MCP endpoints (require OAuth 2.1 `Authorization: Bearer <token>`; `x-api-key` is rejected with HTTP 401):
 
 - `https://mcp.newsleopard.com/mcp` — JSON-RPC endpoint used by `nlm mcp`
-- `https://mcp.newsleopard.com/sse` — SSE endpoint for compatible MCP clients
+- `https://mcp.newsleopard.com/sse` — POST-only SSE response path for compatible MCP clients
+
+`nlm` does not include an interactive OAuth login or token refresh flow; MCP access tokens issued by `https://mcp.newsleopard.com` are short-lived (expired tokens return HTTP 401). Prefer `NL_EDM_API_KEY` / `NL_SN_API_KEY` REST commands for general CLI and automation workflows without an externally issued OAuth token.
 
 ## AI Agent Skills
 

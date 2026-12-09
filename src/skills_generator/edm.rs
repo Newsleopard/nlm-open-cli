@@ -147,6 +147,7 @@ Manage contact groups and imports for the Newsleopard EDM API.
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `--limit` | No | Maximum number of lists to return |
+| `--min-subscribers` | No | Minimum subscriber count filter |
 
 ## Examples
 
@@ -182,7 +183,7 @@ nlm edm contacts top-lists --limit 5
 
 - Import operations are asynchronous. Use `--wait` with `import-file` or
   poll manually with `import-status` to track progress.
-- The `top-lists` command requires an MCP connection (`NL_MCP_URL`).
+- The `top-lists` command invokes MCP and requires an OAuth 2.1 Bearer token (`NL_MCP_ACCESS_TOKEN` / `--mcp-access-token`); for direct `NL_EDM_API_KEY` access, use `nlm edm contacts list-groups`.
 "#;
 
 const EDM_CAMPAIGN_BODY: &str = r#"# EDM Campaign
@@ -275,13 +276,20 @@ replaced by:
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
-| `--sn` | Yes | Campaign SN |
+| `--lists` | Yes | Comma-separated target contact list SNs to validate |
+| `--from-address` | No | Optional sender email address to validate |
 
 ### find (MCP)
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
-| `<query>` | Yes | Search query (positional argument) |
+| `<query>` / `--keyword` | No | Campaign name keyword (substring match) |
+| `--status` | No | Status filter: `DRAFT`, `PENDING`, or `COMPLETE` (default: `COMPLETE`) |
+| `--channel` | No | Channel filter: `MAIL` or `SMS` |
+| `--start-date` | No | Start date (`YYYY-MM-DD`) |
+| `--end-date` | No | End date (`YYYY-MM-DD`) |
+| `--page` | No | Page number (0-indexed) |
+| `--size` | No | Results per page |
 
 ### best-time (MCP)
 
@@ -325,11 +333,11 @@ nlm edm campaign analyze --sn CAM12345
 # Compare campaigns
 nlm edm campaign compare --sns CAM001 CAM002 CAM003
 
-# Pre-flight check
-nlm edm campaign preflight --sn CAM12345
+# Pre-flight check before creating a campaign
+nlm edm campaign preflight --lists L1,L2 --from-address news@acme.com
 
 # Search campaigns
-nlm edm campaign find "March newsletter"
+nlm edm campaign find "March newsletter" --status COMPLETE
 
 # Best send time
 nlm edm campaign best-time
@@ -340,7 +348,8 @@ nlm edm campaign best-time
 - EDM uses `${FIELD_NAME}` variable syntax in subject and content. The CLI
   will warn if it detects Surenotify `{{variable}}` syntax.
 - MCP commands (`analyze`, `compare`, `preflight`, `find`, `best-time`)
-  require an MCP connection configured via `NL_MCP_URL`.
+  require an OAuth 2.1 Bearer access token (`NL_MCP_ACCESS_TOKEN` or `--mcp-access-token`);
+  direct REST commands (`submit`, `submit-once`, `status`, `pause`, `delete`) use `NL_EDM_API_KEY`.
 - The `compare` command accepts 2 to 5 campaign SNs.
 "#;
 
@@ -504,9 +513,7 @@ Retrieve campaign reports, metrics, and performance data.
 
 ### summary (MCP)
 
-| Parameter | Required | Description |
-|-----------|----------|-------------|
-| `--days` | No | Number of days to look back (default: `30`) |
+No parameters required (returns the 10 most recent completed campaigns).
 
 ### clicks (MCP)
 
@@ -532,8 +539,8 @@ nlm edm report export --sn CAM12345 --wait --output report.csv
 # Get download link for a previously exported report
 nlm edm report download-link --sn CAM12345
 
-# Recent campaigns summary (last 7 days)
-nlm edm report summary --days 7
+# Recent campaigns summary (10 most recent completed campaigns)
+nlm edm report summary
 
 # Per-link click breakdown
 nlm edm report clicks --sn CAM12345
@@ -545,7 +552,7 @@ nlm edm report clicks --sn CAM12345
   than the general 2 req/s limit. The CLI enforces this automatically.
 - Export is asynchronous: `export` triggers the job, then use `download-link`
   to retrieve the result, or pass `--wait` to poll automatically.
-- MCP commands (`summary`, `clicks`) require an MCP connection (`NL_MCP_URL`).
+- MCP commands (`summary`, `clicks`) require an OAuth 2.1 Bearer access token (`NL_MCP_ACCESS_TOKEN` or `--mcp-access-token`); direct REST commands (`list`, `metrics`, `export`, `download-link`) use `NL_EDM_API_KEY`.
 "#;
 
 const EDM_TEMPLATE_BODY: &str = r#"# EDM Template
@@ -603,7 +610,7 @@ nlm edm template save --campaign-sn CAM12345 --name 'Monthly Newsletter Template
 
 ## Notes
 
-- The `save` command requires an MCP connection (`NL_MCP_URL`).
+- The `save` command invokes MCP and requires an OAuth 2.1 Bearer access token (`NL_MCP_ACCESS_TOKEN` or `--mcp-access-token`); `list` and `get` use `NL_EDM_API_KEY` directly.
 - Templates saved via MCP are available for future campaigns.
 "#;
 
@@ -611,13 +618,13 @@ const EDM_AUTOMATION_BODY: &str = r#"# EDM Automation
 
 > **Prerequisites:** `nlm-shared` (global flags, output formats), `nlm-edm` (auth, rate limits)
 
-Trigger automation workflows in the Newsleopard EDM system.
+Trigger or stop automation workflows in the Newsleopard EDM system.
 
 ## Commands
 
 | Command | Description |
 |---------|-------------|
-| `nlm edm automation trigger` | Trigger an automation workflow |
+| `nlm edm automation trigger` | Trigger or terminate an automation workflow |
 
 ## Parameter Reference
 
@@ -626,25 +633,29 @@ Trigger automation workflows in the Newsleopard EDM system.
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `--workflow` | Yes | Workflow identifier |
-| `--event` | Yes | Event name to trigger |
-| `--recipients` | No* | Comma-separated recipient emails |
-| `--recipients-file` | No* | File with recipient emails (one per line) |
+| `--event` | Yes | Automation action: `TRIGGER` (start) or `TERMINATE` (stop) |
+| `--recipients` | No* | Comma-separated recipient emails or JSON recipient array |
+| `--recipients-file` | No* | File with recipient emails (one per line) or JSON recipient array |
 
 *One of `--recipients` or `--recipients-file` is required (mutually exclusive).
 
 ## Examples
 
 ```bash
-# Trigger a welcome automation for specific recipients
-nlm edm automation trigger --workflow AUTO001 --event welcome \
+# Start an automation workflow for specific recipients
+nlm edm automation trigger --workflow AUTO001 --event TRIGGER \
   --recipients user@example.com,new@example.com
 
 # Trigger from a recipients file
-nlm edm automation trigger --workflow AUTO001 --event onboarding \
+nlm edm automation trigger --workflow AUTO001 --event TRIGGER \
   --recipients-file new_signups.txt
 
+# Stop an active automation workflow for a recipient
+nlm edm automation trigger --workflow AUTO001 --event TERMINATE \
+  --recipients user@example.com
+
 # Dry-run to preview
-nlm edm automation trigger --workflow AUTO001 --event welcome \
+nlm edm automation trigger --workflow AUTO001 --event TRIGGER \
   --recipients user@example.com --dry-run
 ```
 
@@ -652,6 +663,7 @@ nlm edm automation trigger --workflow AUTO001 --event welcome \
 
 - Automation workflows must be pre-configured in the Newsleopard dashboard
   before they can be triggered via the CLI.
+- `--event` accepts `TRIGGER` or `TERMINATE` (case-insensitive, normalized to uppercase); other values fail client-side validation with exit code 2.
 - The `--recipients` and `--recipients-file` flags are mutually exclusive.
 "#;
 

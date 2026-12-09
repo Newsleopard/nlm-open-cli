@@ -9,9 +9,8 @@ REST API coverage is 34 endpoints total: 20 EDM endpoints and 14 Surenotify endp
 ## Install
 
 ```bash
-npm install -g @newsleopard/nlm-cli   # npm
-cargo install nlm-cli                  # cargo
-brew install newsleopard/tap/nlm       # homebrew
+npm install -g @newsleopard/nlm-cli                              # npm
+cargo install --git https://github.com/Newsleopard/nlm-open-cli  # cargo (from git)
 ```
 
 Pre-built binaries: <https://github.com/Newsleopard/nlm-open-cli/releases>
@@ -38,19 +37,20 @@ Config file at `~/.config/nl/config.toml`, or environment variables:
 ```bash
 export NL_EDM_API_KEY="your-edm-key"
 export NL_SN_API_KEY="your-sn-key"
-export NL_MCP_URL="https://mcp.newsleopard.com"   # Optional MCP host override; nlm uses the /mcp endpoint
+export NL_MCP_ACCESS_TOKEN="your-oauth-access-token"  # OAuth 2.1 Bearer token for MCP commands
+export NL_MCP_URL="https://mcp.newsleopard.com"       # Optional MCP host override; nlm uses the /mcp endpoint
 ```
 
-Precedence: environment variable > CLI flag > profile setting > default.
+Precedence: CLI flag (`--mcp-access-token`) > environment variable > profile setting > default.
 
 Multi-profile support: `nlm config set edm_api_key "..." --profile staging`
 
-Use `NL_MCP_URL` when `nlm mcp` should point at a non-default MCP server.
+Public `https://mcp.newsleopard.com/mcp` and `/sse` require an OAuth 2.1 Bearer access token (`NL_MCP_ACCESS_TOKEN` or `--mcp-access-token`) and reject `x-api-key` with HTTP 401. `nlm` does not perform interactive OAuth login or token refresh: OAuth 2.1 access tokens issued by `https://mcp.newsleopard.com` are short-lived and return HTTP 401 when expired. For general CLI, scripting, and CI/CD workflows without an externally issued OAuth token, use `nlm edm ...` / `nlm sn ...` REST commands directly with `NL_EDM_API_KEY` / `NL_SN_API_KEY`.
 
 Published MCP endpoints:
 
 - `https://mcp.newsleopard.com/mcp` — JSON-RPC endpoint used by `nlm mcp`
-- `https://mcp.newsleopard.com/sse` — SSE endpoint for compatible MCP clients
+- `https://mcp.newsleopard.com/sse` — POST-only SSE response path for compatible MCP clients
 
 ## Commands
 
@@ -94,6 +94,7 @@ Published MCP endpoints:
 ```
 --format <json|table|yaml|csv>   Output format (default: json, env: NL_FORMAT)
 --profile <NAME>                 Config profile (default: default, env: NL_PROFILE)
+--mcp-access-token <TOKEN>       OAuth 2.1 Bearer token for MCP commands (overrides NL_MCP_ACCESS_TOKEN)
 --dry-run                        Preview request without executing
 --page-all                       Stream paginated results as NDJSON
 -v, --verbose                    Show request/response details (stackable: -vv)

@@ -227,10 +227,7 @@ mod tests {
         assert_eq!(NlError::Config("x".into()).error_type(), "config");
         assert_eq!(NlError::Network("x".into()).error_type(), "network");
         assert_eq!(NlError::RateLimit("x".into()).error_type(), "rate_limit");
-        assert_eq!(
-            NlError::Io(std::io::Error::new(std::io::ErrorKind::Other, "x")).error_type(),
-            "io"
-        );
+        assert_eq!(NlError::Io(std::io::Error::other("x")).error_type(), "io");
         assert_eq!(
             NlError::DryRun(Box::new(DryRunInfo {
                 method: "GET".into(),

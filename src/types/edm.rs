@@ -378,6 +378,7 @@ pub struct TemplateContent {
 /// POST /v1/automation/event — request body
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AutomationTriggerRequest {
+    pub workflow: String,
     pub event: String,
     pub recipients: Vec<AutomationRecipient>,
 }
@@ -645,7 +646,8 @@ mod tests {
     #[test]
     fn test_automation_trigger_request() {
         let req = AutomationTriggerRequest {
-            event: "order_complete".into(),
+            workflow: "AUTO001".into(),
+            event: "TRIGGER".into(),
             recipients: vec![AutomationRecipient {
                 name: "John".into(),
                 address: "john@example.com".into(),
@@ -653,7 +655,8 @@ mod tests {
             }],
         };
         let json = serde_json::to_value(&req).unwrap();
-        assert_eq!(json["event"], "order_complete");
+        assert_eq!(json["workflow"], "AUTO001");
+        assert_eq!(json["event"], "TRIGGER");
         assert_eq!(json["recipients"][0]["variables"]["order_id"], "12345");
     }
 

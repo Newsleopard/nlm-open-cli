@@ -20,17 +20,19 @@ security rules, and config file layout.
 ## 1. Installation
 
 ```bash
-# Homebrew (macOS / Linux)
-brew install newsleopard/tap/nlm
+# npm (recommended — downloads pre-built binary)
+npm install -g @newsleopard/nlm-cli
 
-# Cargo (Rust toolchain required)
-cargo install nlm-cli
+# Cargo from Git (Rust toolchain required)
+cargo install --git https://github.com/Newsleopard/nlm-open-cli
 
 # From source
 git clone https://github.com/Newsleopard/nlm-open-cli.git && cd nlm-open-cli
 cargo build --release
 # binary at target/release/nlm
 ```
+
+Pre-built binaries are also available at <https://github.com/Newsleopard/nlm-open-cli/releases>.
 
 After installation, verify:
 
@@ -65,7 +67,7 @@ nlm config set sn_api_key  "your-sn-key"
 
 ### Environment Variable Overrides
 
-Environment variables take highest precedence and override all config and flags:
+Environment variables override config file values (while explicit CLI flags such as `--mcp-access-token`, `--format`, and `--profile` override environment variables):
 
 ```bash
 export NL_EDM_API_KEY="your-edm-key"
@@ -85,6 +87,7 @@ Every `nlm` command accepts these flags:
 |------|-------|--------|---------|-------------|
 | `--format` | | `json`, `table`, `yaml`, `csv` | `json` | Output format for command results |
 | `--profile` | | `NAME` | `default` | Config profile to use |
+| `--mcp-access-token` | | `TOKEN` | unset | OAuth 2.1 Bearer token for MCP commands |
 | `--dry-run` | | (flag) | off | Preview the HTTP request without executing it |
 | `--verbose` | `-v` | `-v`, `-vv` | off | `-v` shows request summary; `-vv` shows full request/response details |
 | `--quiet` | `-q` | (flag) | off | Suppress all output except errors |
@@ -247,16 +250,17 @@ Non-transient errors (4xx other than 429) are permanent failures with no retry.
 
 | Variable | Description | Equivalent |
 |----------|-------------|------------|
-| `NL_EDM_API_KEY` | EDM API key | `nlm config set edm_api_key` |
-| `NL_SN_API_KEY` | Surenotify API key | `nlm config set sn_api_key` |
+| `NL_EDM_API_KEY` | EDM API key (`nlm edm` REST commands) | `nlm config set edm_api_key` |
+| `NL_SN_API_KEY` | Surenotify API key (`nlm sn` REST commands) | `nlm config set sn_api_key` |
+| `NL_MCP_ACCESS_TOKEN` | OAuth 2.1 Bearer access token for MCP commands | `--mcp-access-token` / `nlm config set mcp_access_token` |
 | `NL_FORMAT` | Default output format | `--format` flag |
 | `NL_PROFILE` | Active config profile name | `--profile` flag |
 | `NL_MCP_URL` | MCP server base URL for tool discovery (`nlm` uses the `/mcp` endpoint) | `nlm config set mcp_url` |
 
 ### Precedence Order (highest to lowest)
 
-1. **Environment variable** (`NL_*`)
-2. **CLI flag** (`--format`, `--profile`)
+1. **CLI flag** (`--mcp-access-token`, `--format`, `--profile`)
+2. **Environment variable** (`NL_*`)
 3. **Profile config** (`[profiles.staging]` section)
 4. **Default config** (`[default]` section)
 5. **Built-in defaults** (format=json, profile=default)

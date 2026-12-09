@@ -8,17 +8,17 @@ pub struct AutomationArgs {
 
 #[derive(clap::Subcommand, Debug)]
 pub enum AutomationCommand {
-    /// Trigger an automation workflow
+    /// Trigger or terminate an automation workflow
     #[command(after_long_help = "\
 EXAMPLE:\n  \
-  nlm edm automation trigger --workflow AUTO001 --event welcome \\\n    \
+  nlm edm automation trigger --workflow AUTO001 --event TRIGGER \\\n    \
     --recipients user@example.com,new@example.com")]
     Trigger {
         /// Workflow identifier
         #[arg(long)]
         workflow: String,
 
-        /// Event name to trigger
+        /// Automation action: TRIGGER (start) or TERMINATE (stop)
         #[arg(long)]
         event: String,
 

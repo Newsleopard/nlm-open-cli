@@ -78,6 +78,33 @@ impl ApiClient {
         }
     }
 
+    pub(crate) fn check_mcp_dry_run(
+        &self,
+        method: &str,
+        url: &str,
+        bearer_token: Option<&str>,
+        body: Option<&serde_json::Value>,
+    ) -> Option<NlError> {
+        if self.dry_run {
+            let mut headers = HashMap::new();
+            if let Some(token) = bearer_token {
+                headers.insert(
+                    "authorization".to_string(),
+                    format!("Bearer {}", mask_value(token)),
+                );
+            }
+            headers.insert("content-type".to_string(), "application/json".to_string());
+            Some(NlError::DryRun(Box::new(DryRunInfo {
+                method: method.to_string(),
+                url: url.to_string(),
+                headers,
+                body: body.cloned(),
+            })))
+        } else {
+            None
+        }
+    }
+
     /// Logs the outgoing request when verbose >= 1.
     pub(crate) fn log_request(&self, method: &str, url: &str) {
         if self.verbose >= 1 {

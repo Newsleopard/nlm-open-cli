@@ -31,7 +31,7 @@ use crate::cli::{
     ProfileCommand,
 };
 use crate::client::edm::EdmClient;
-use crate::client::mcp::McpClient;
+use crate::client::mcp::{normalize_bearer_token, McpClient};
 use crate::client::surenotify::SurenotifyClient;
 use crate::client::ApiClient;
 use crate::config::{self, ResolvedConfig};
@@ -61,17 +61,23 @@ pub async fn execute(cli: NlCli) -> Result<(), NlError> {
     let client = ApiClient::new(cli.dry_run, cli.verbose);
     let format = convert_format(cli.format);
     let is_piped = !std::io::stdout().is_terminal();
+    let mcp_token = cli
+        .mcp_access_token
+        .as_deref()
+        .and_then(normalize_bearer_token)
+        .or_else(|| config.mcp_access_token().and_then(normalize_bearer_token));
 
     let result: Value = match cli.command {
         Command::Edm(edm) => {
-            let edm_client = EdmClient::new(&client, config.edm_api_key()?);
-            execute_edm(edm.command, &edm_client, &config, &client).await?
+            execute_edm(edm.command, &config, &client, mcp_token.as_deref()).await?
         }
         Command::Sn(sn) => {
             let sn_client = SurenotifyClient::new(&client, config.sn_api_key()?);
             execute_sn(sn.command, &sn_client).await?
         }
-        Command::Mcp(mcp) => execute_mcp(mcp.command, &config, &client).await?,
+        Command::Mcp(mcp) => {
+            execute_mcp(mcp.command, &config, &client, mcp_token.as_deref()).await?
+        }
         Command::Helper(helper) => execute_helper(helper.command, &config, &client).await?,
         Command::Config(_) | Command::GenerateSkills { .. } => unreachable!(),
     };
@@ -129,12 +135,24 @@ fn execute_config(cmd: &ConfigCommand) -> Result<(), NlError> {
 
 // ── MCP commands ────────────────────────────────────────────────────────────
 
+fn build_mcp_client<'a>(
+    client: &'a ApiClient,
+    config: &ResolvedConfig,
+    mcp_token: Option<&str>,
+    rest_hint: Option<&str>,
+) -> Result<McpClient<'a>, NlError> {
+    let mcp = McpClient::with_optional_token(client, mcp_token, config.mcp_url());
+    mcp.ensure_auth_with_hint(rest_hint)?;
+    Ok(mcp)
+}
+
 async fn execute_mcp(
     cmd: McpCommand,
     config: &ResolvedConfig,
     client: &ApiClient,
+    mcp_token: Option<&str>,
 ) -> Result<Value, NlError> {
-    let mut mcp = McpClient::new(client, config.edm_api_key()?, config.mcp_url());
+    let mut mcp = build_mcp_client(client, config, mcp_token, None)?;
 
     match cmd {
         McpCommand::Tools => {
@@ -164,12 +182,14 @@ async fn execute_mcp(
         McpCommand::Call {
             tool_name,
             json_args,
+            json,
             kv_args,
         } => {
             let args = if !kv_args.is_empty() {
                 crate::client::mcp::parse_kv_args(&kv_args)?
             } else {
-                serde_json::from_str(&json_args)
+                let raw = json.as_deref().unwrap_or(&json_args);
+                serde_json::from_str(raw)
                     .map_err(|e| NlError::Validation(format!("Invalid JSON arguments: {e}")))?
             };
             mcp.call_tool(&tool_name, args).await
@@ -179,37 +199,63 @@ async fn execute_mcp(
 
 // ── EDM commands ────────────────────────────────────────────────────────────
 
+fn require_edm_client<'a>(
+    client: &'a ApiClient,
+    config: &ResolvedConfig,
+) -> Result<EdmClient<'a>, NlError> {
+    Ok(EdmClient::new(client, config.edm_api_key()?))
+}
+
 async fn execute_edm(
     cmd: EdmCommand,
-    edm: &EdmClient<'_>,
     config: &ResolvedConfig,
     client: &ApiClient,
+    mcp_token: Option<&str>,
 ) -> Result<Value, NlError> {
     match cmd {
-        EdmCommand::Contacts(args) => execute_contacts(args.command, edm, config, client).await,
-        EdmCommand::Campaign(args) => execute_campaign(args.command, edm, config, client).await,
-        EdmCommand::AbTest(args) => execute_ab_test(args.command, edm).await,
-        EdmCommand::Report(args) => execute_report(args.command, edm, config, client).await,
-        EdmCommand::Template(args) => execute_template(args.command, edm, config, client).await,
-        EdmCommand::Automation(args) => execute_automation(args.command, edm).await,
-        EdmCommand::Account(args) => execute_account(args.command, edm).await,
+        EdmCommand::Contacts(args) => {
+            execute_contacts(args.command, config, client, mcp_token).await
+        }
+        EdmCommand::Campaign(args) => {
+            execute_campaign(args.command, config, client, mcp_token).await
+        }
+        EdmCommand::AbTest(args) => {
+            let edm = require_edm_client(client, config)?;
+            execute_ab_test(args.command, &edm).await
+        }
+        EdmCommand::Report(args) => execute_report(args.command, config, client, mcp_token).await,
+        EdmCommand::Template(args) => {
+            execute_template(args.command, config, client, mcp_token).await
+        }
+        EdmCommand::Automation(args) => {
+            let edm = require_edm_client(client, config)?;
+            execute_automation(args.command, &edm).await
+        }
+        EdmCommand::Account(args) => {
+            let edm = require_edm_client(client, config)?;
+            execute_account(args.command, &edm).await
+        }
     }
 }
 
 async fn execute_contacts(
     cmd: ContactsCommand,
-    edm: &EdmClient<'_>,
     config: &ResolvedConfig,
     client: &ApiClient,
+    mcp_token: Option<&str>,
 ) -> Result<Value, NlError> {
     match cmd {
-        ContactsCommand::CreateGroup { name } => edm.create_group(&name).await,
+        ContactsCommand::CreateGroup { name } => {
+            let edm = require_edm_client(client, config)?;
+            edm.create_group(&name).await
+        }
 
         ContactsCommand::ListGroups {
             page,
             size,
             page_all,
         } => {
+            let edm = require_edm_client(client, config)?;
             if page_all {
                 // Fetch all pages and return as a JSON array.
                 let mut all_groups = Vec::new();
@@ -246,13 +292,14 @@ async fn execute_contacts(
             wait,
             poll_interval,
         } => {
+            let edm = require_edm_client(client, config)?;
             if wait {
                 helpers::import_wait::execute(
                     &list_sn,
                     &file,
                     None, // no explicit timeout on this command
                     poll_interval,
-                    edm,
+                    &edm,
                 )
                 .await
             } else {
@@ -267,6 +314,7 @@ async fn execute_contacts(
             csv_file,
             webhook_url,
         } => {
+            let edm = require_edm_client(client, config)?;
             let text = resolve_csv_text(csv_text, csv_file.as_deref())?;
             let request = ImportTextRequest {
                 csv_text: text,
@@ -275,7 +323,10 @@ async fn execute_contacts(
             edm.import_text(&list_sn, &request).await
         }
 
-        ContactsCommand::ImportStatus { import_sn } => edm.import_status(&import_sn).await,
+        ContactsCommand::ImportStatus { import_sn } => {
+            let edm = require_edm_client(client, config)?;
+            edm.import_status(&import_sn).await
+        }
 
         ContactsCommand::Remove {
             list_sn,
@@ -283,6 +334,7 @@ async fn execute_contacts(
             operator,
             value,
         } => {
+            let edm = require_edm_client(client, config)?;
             let request = RemoveContactsRequest {
                 field,
                 operator,
@@ -291,25 +343,31 @@ async fn execute_contacts(
             edm.remove_contacts(&list_sn, &request).await
         }
 
-        ContactsCommand::TopLists { limit } => {
-            let mut mcp = McpClient::new(client, config.edm_api_key()?, config.mcp_url());
-            let mut args = serde_json::Map::new();
-            if let Some(n) = limit {
-                args.insert("limit".to_string(), serde_json::json!(n));
-            }
-            mcp.call_tool("get_top_lists", Value::Object(args)).await
+        ContactsCommand::TopLists {
+            limit,
+            min_subscribers,
+        } => {
+            let mut mcp = build_mcp_client(
+                client,
+                config,
+                mcp_token,
+                Some("For direct NL_EDM_API_KEY REST access, use `nlm edm contacts list-groups`."),
+            )?;
+            let args = build_top_lists_mcp_args(limit, min_subscribers);
+            mcp.call_tool("get_top_lists", args).await
         }
     }
 }
 
 async fn execute_campaign(
     cmd: CampaignCommand,
-    edm: &EdmClient<'_>,
     config: &ResolvedConfig,
     client: &ApiClient,
+    mcp_token: Option<&str>,
 ) -> Result<Value, NlError> {
     match cmd {
         CampaignCommand::Submit { fields } => {
+            let edm = require_edm_client(client, config)?;
             let html_content =
                 resolve_campaign_html(fields.html.as_deref(), fields.html_file.as_deref())?;
             warn_edm_variable_syntax(&html_content);
@@ -337,6 +395,7 @@ async fn execute_campaign(
             utm_campaign,
             utm_content,
         } => {
+            let edm = require_edm_client(client, config)?;
             let html_content = resolve_campaign_html(html.as_deref(), html_file.as_deref())?;
             warn_edm_variable_syntax(&html_content);
             warn_edm_variable_syntax(&subject);
@@ -377,41 +436,107 @@ async fn execute_campaign(
         }
 
         CampaignCommand::Delete { sns } => {
+            let edm = require_edm_client(client, config)?;
             let sn_list = split_comma(&sns);
             let request = CampaignDeleteRequest { sns: sn_list };
             edm.delete_campaigns(&request).await
         }
 
-        CampaignCommand::Pause { sn } => edm.pause_campaign(&sn).await,
+        CampaignCommand::Pause { sn } => {
+            let edm = require_edm_client(client, config)?;
+            edm.pause_campaign(&sn).await
+        }
 
-        CampaignCommand::Status { sn } => edm.campaign_status(&sn).await,
+        CampaignCommand::Status { sn } => {
+            let edm = require_edm_client(client, config)?;
+            edm.campaign_status(&sn).await
+        }
 
         CampaignCommand::Analyze { sn } => {
-            let mut mcp = McpClient::new(client, config.edm_api_key()?, config.mcp_url());
-            mcp.call_tool("analyze_campaign", serde_json::json!({"sn": sn}))
+            let mut mcp = build_mcp_client(
+                client,
+                config,
+                mcp_token,
+                Some(
+                    "For direct NL_EDM_API_KEY REST access, use `nlm edm report metrics --sns <SN>` \
+                     and `nlm edm campaign status --sn <SN>`.",
+                ),
+            )?;
+            mcp.call_tool("analyze_campaign", serde_json::json!({"campaign_sn": sn}))
                 .await
         }
 
         CampaignCommand::Compare { sns } => {
-            let mut mcp = McpClient::new(client, config.edm_api_key()?, config.mcp_url());
-            mcp.call_tool("compare_campaigns", serde_json::json!({"sns": sns}))
-                .await
+            let args = build_compare_campaigns_mcp_args(&sns)?;
+            let mut mcp = build_mcp_client(
+                client,
+                config,
+                mcp_token,
+                Some(
+                    "For direct NL_EDM_API_KEY REST access, use `nlm edm report metrics --sns <SN1,SN2>`.",
+                ),
+            )?;
+            mcp.call_tool("compare_campaigns", args).await
         }
 
-        CampaignCommand::Preflight { sn } => {
-            let mut mcp = McpClient::new(client, config.edm_api_key()?, config.mcp_url());
-            mcp.call_tool("preflight_check_campaign", serde_json::json!({"sn": sn}))
-                .await
+        CampaignCommand::Preflight {
+            lists,
+            from_address,
+        } => {
+            let args = build_preflight_mcp_args(&lists, from_address.as_deref())?;
+            let mut mcp = build_mcp_client(
+                client,
+                config,
+                mcp_token,
+                Some(
+                    "For direct NL_EDM_API_KEY REST access, use `nlm edm account balance` and \
+                     `nlm edm contacts list-groups`.",
+                ),
+            )?;
+            mcp.call_tool("preflight_check_campaign", args).await
         }
 
-        CampaignCommand::Find { query } => {
-            let mut mcp = McpClient::new(client, config.edm_api_key()?, config.mcp_url());
-            mcp.call_tool("find_campaigns", serde_json::json!({"query": query}))
-                .await
+        CampaignCommand::Find {
+            query,
+            keyword,
+            status,
+            channel,
+            start_date,
+            end_date,
+            page,
+            size,
+        } => {
+            let args = build_find_campaigns_mcp_args(
+                keyword.or(query).as_deref(),
+                &status,
+                channel.as_deref(),
+                start_date.as_deref(),
+                end_date.as_deref(),
+                page,
+                size,
+            )?;
+            let mut mcp = build_mcp_client(
+                client,
+                config,
+                mcp_token,
+                Some(
+                    "For direct NL_EDM_API_KEY REST access, use `nlm edm report list --start-date \
+                     <YYYY-MM-DD> --end-date <YYYY-MM-DD>`.",
+                ),
+            )?;
+            mcp.call_tool("find_campaigns", args).await
         }
 
         CampaignCommand::BestTime => {
-            let mut mcp = McpClient::new(client, config.edm_api_key()?, config.mcp_url());
+            let mut mcp = build_mcp_client(
+                client,
+                config,
+                mcp_token,
+                Some(
+                    "For direct NL_EDM_API_KEY REST access, use `nlm edm report list` and \
+                     `nlm edm report metrics`.",
+                ),
+            )?;
             mcp.call_tool("get_best_send_time", serde_json::json!({}))
                 .await
         }
@@ -455,48 +580,69 @@ async fn execute_ab_test(cmd: AbTestCommand, edm: &EdmClient<'_>) -> Result<Valu
 
 async fn execute_report(
     cmd: ReportCommand,
-    edm: &EdmClient<'_>,
     config: &ResolvedConfig,
     client: &ApiClient,
+    mcp_token: Option<&str>,
 ) -> Result<Value, NlError> {
     match cmd {
         ReportCommand::List {
             start_date,
             end_date,
-        } => edm.report_list(&start_date, &end_date).await,
+        } => {
+            let edm = require_edm_client(client, config)?;
+            edm.report_list(&start_date, &end_date).await
+        }
 
         ReportCommand::Metrics { sns } => {
+            let edm = require_edm_client(client, config)?;
             let sn_list = split_comma(&sns);
             edm.report_metrics(&sn_list).await
         }
 
         ReportCommand::Export { sn, wait, output } => {
+            let edm = require_edm_client(client, config)?;
             if wait {
                 let output_path = output.ok_or_else(|| {
                     NlError::Validation(
                         "--output is required when using --wait for report export".into(),
                     )
                 })?;
-                helpers::report_export::execute(&sn, &output_path, edm).await
+                helpers::report_export::execute(&sn, &output_path, &edm).await
             } else {
                 edm.report_export(&sn).await
             }
         }
 
-        ReportCommand::DownloadLink { sn } => edm.report_download_link(&sn).await,
+        ReportCommand::DownloadLink { sn } => {
+            let edm = require_edm_client(client, config)?;
+            edm.report_download_link(&sn).await
+        }
 
-        ReportCommand::Summary { days } => {
-            let mut mcp = McpClient::new(client, config.edm_api_key()?, config.mcp_url());
-            mcp.call_tool(
-                "get_recent_campaigns_summary",
-                serde_json::json!({"days": days}),
-            )
-            .await
+        ReportCommand::Summary => {
+            let mut mcp = build_mcp_client(
+                client,
+                config,
+                mcp_token,
+                Some(
+                    "For direct NL_EDM_API_KEY REST access, use `nlm edm report list --start-date \
+                     <YYYY-MM-DD> --end-date <YYYY-MM-DD>` and `nlm edm report metrics --sns <SN>`.",
+                ),
+            )?;
+            mcp.call_tool("get_recent_campaigns_summary", serde_json::json!({}))
+                .await
         }
 
         ReportCommand::Clicks { sn } => {
-            let mut mcp = McpClient::new(client, config.edm_api_key()?, config.mcp_url());
-            mcp.call_tool("get_click_details", serde_json::json!({"sn": sn}))
+            let mut mcp = build_mcp_client(
+                client,
+                config,
+                mcp_token,
+                Some(
+                    "For direct NL_EDM_API_KEY REST access, use `nlm edm report metrics --sns <SN>` \
+                     or `nlm edm report export --sn <SN>`.",
+                ),
+            )?;
+            mcp.call_tool("get_click_details", serde_json::json!({"campaign_sn": sn}))
                 .await
         }
     }
@@ -504,14 +650,18 @@ async fn execute_report(
 
 async fn execute_template(
     cmd: TemplateCommand,
-    edm: &EdmClient<'_>,
     config: &ResolvedConfig,
     client: &ApiClient,
+    mcp_token: Option<&str>,
 ) -> Result<Value, NlError> {
     match cmd {
-        TemplateCommand::List => edm.list_templates().await,
+        TemplateCommand::List => {
+            let edm = require_edm_client(client, config)?;
+            edm.list_templates().await
+        }
 
         TemplateCommand::Get { id, output } => {
+            let edm = require_edm_client(client, config)?;
             let result = edm.get_template(&id).await?;
 
             // If --output is specified, save the HTML content to the file.
@@ -526,7 +676,15 @@ async fn execute_template(
         }
 
         TemplateCommand::Save { campaign_sn, name } => {
-            let mut mcp = McpClient::new(client, config.edm_api_key()?, config.mcp_url());
+            let mut mcp = build_mcp_client(
+                client,
+                config,
+                mcp_token,
+                Some(
+                    "For direct NL_EDM_API_KEY REST access, use `nlm edm template list` and \
+                     `nlm edm template get --id <ID>`.",
+                ),
+            )?;
             mcp.call_tool(
                 "save_template",
                 serde_json::json!({"campaign_sn": campaign_sn, "name": name}),
@@ -539,21 +697,30 @@ async fn execute_template(
 async fn execute_automation(cmd: AutomationCommand, edm: &EdmClient<'_>) -> Result<Value, NlError> {
     match cmd {
         AutomationCommand::Trigger {
-            workflow: _,
+            workflow,
             event,
             recipients,
             recipients_file,
         } => {
-            // Note: The CLI accepts --workflow for future extensibility, but the current
-            // AutomationTriggerRequest API only supports event + recipients. The workflow
-            // parameter is accepted but not used in the API call.
+            let event = parse_automation_event(&event)?;
             let recipient_list = parse_automation_recipients(recipients, recipients_file)?;
             let request = AutomationTriggerRequest {
+                workflow,
                 event,
                 recipients: recipient_list,
             };
             edm.trigger_automation(&request).await
         }
+    }
+}
+
+fn parse_automation_event(event: &str) -> Result<String, NlError> {
+    let normalized = event.trim().to_ascii_uppercase();
+    match normalized.as_str() {
+        "TRIGGER" | "TERMINATE" => Ok(normalized),
+        _ => Err(NlError::Validation(format!(
+            "Invalid automation event '{event}'. Expected TRIGGER or TERMINATE"
+        ))),
     }
 }
 
@@ -781,6 +948,96 @@ async fn execute_helper(
             helpers::domain_setup::execute(&domain, auto_verify_after, &sn).await
         }
     }
+}
+
+fn build_top_lists_mcp_args(limit: Option<u32>, min_subscribers: Option<u32>) -> Value {
+    let mut args = serde_json::Map::new();
+    if let Some(n) = limit {
+        args.insert("limit".to_string(), serde_json::json!(n));
+    }
+    if let Some(min_sub) = min_subscribers {
+        args.insert("min_subscribers".to_string(), serde_json::json!(min_sub));
+    }
+    Value::Object(args)
+}
+
+fn build_compare_campaigns_mcp_args(sns: &[String]) -> Result<Value, NlError> {
+    let cleaned: Vec<String> = sns
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !(2..=5).contains(&cleaned.len()) {
+        return Err(NlError::Validation(
+            "compare requires between 2 and 5 campaign SNs (--sns)".into(),
+        ));
+    }
+    Ok(serde_json::json!({ "campaign_sns": cleaned }))
+}
+
+fn build_preflight_mcp_args(lists: &str, from_address: Option<&str>) -> Result<Value, NlError> {
+    let selected_lists = split_comma(lists);
+    if selected_lists.is_empty() {
+        return Err(NlError::Validation(
+            "At least one list SN is required (--lists)".into(),
+        ));
+    }
+    let mut args = serde_json::Map::new();
+    args.insert(
+        "selected_lists".to_string(),
+        serde_json::json!(selected_lists),
+    );
+    if let Some(addr) = from_address.map(str::trim).filter(|s| !s.is_empty()) {
+        args.insert("from_address".to_string(), serde_json::json!(addr));
+    }
+    Ok(Value::Object(args))
+}
+
+fn build_find_campaigns_mcp_args(
+    keyword: Option<&str>,
+    status: &str,
+    channel: Option<&str>,
+    start_date: Option<&str>,
+    end_date: Option<&str>,
+    page: Option<u32>,
+    size: Option<u32>,
+) -> Result<Value, NlError> {
+    let status_upper = status.trim().to_ascii_uppercase();
+    if !matches!(status_upper.as_str(), "DRAFT" | "PENDING" | "COMPLETE") {
+        return Err(NlError::Validation(format!(
+            "Invalid campaign status '{status}'. Valid values: DRAFT, PENDING, COMPLETE"
+        )));
+    }
+
+    let mut args = serde_json::Map::new();
+    args.insert("status".to_string(), serde_json::json!(status_upper));
+
+    if let Some(kw) = keyword.map(str::trim).filter(|s| !s.is_empty()) {
+        args.insert("keyword".to_string(), serde_json::json!(kw));
+    }
+    if let Some(ch) = channel.map(str::trim).filter(|s| !s.is_empty()) {
+        let ch_upper = ch.to_ascii_uppercase();
+        if !matches!(ch_upper.as_str(), "MAIL" | "SMS") {
+            return Err(NlError::Validation(format!(
+                "Invalid channel '{ch}'. Valid values: MAIL, SMS"
+            )));
+        }
+        args.insert("channel".to_string(), serde_json::json!(ch_upper));
+    }
+    if let Some(sd) = start_date.map(str::trim).filter(|s| !s.is_empty()) {
+        args.insert("start_date".to_string(), serde_json::json!(sd));
+    }
+    if let Some(ed) = end_date.map(str::trim).filter(|s| !s.is_empty()) {
+        args.insert("end_date".to_string(), serde_json::json!(ed));
+    }
+    if let Some(p) = page {
+        args.insert("page".to_string(), serde_json::json!(p));
+    }
+    if let Some(s) = size {
+        args.insert("size".to_string(), serde_json::json!(s));
+    }
+
+    Ok(Value::Object(args))
 }
 
 // ── Shared parsing utilities ────────────────────────────────────────────────
@@ -1162,12 +1419,15 @@ fn parse_sms_recipients(
     Ok(Vec::new())
 }
 
-/// Parse automation recipients from `--recipients` (comma-sep emails) or `--recipients-file`.
 fn parse_automation_recipients(
     recipients: Option<String>,
     recipients_file: Option<std::path::PathBuf>,
 ) -> Result<Vec<AutomationRecipient>, NlError> {
     if let Some(csv_str) = recipients {
+        if csv_str.trim_start().starts_with('[') {
+            let parsed: Vec<AutomationRecipient> = serde_json::from_str(&csv_str)?;
+            return Ok(parsed);
+        }
         return Ok(csv_str
             .split(',')
             .map(|addr| {
@@ -1343,9 +1603,78 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_automation_recipients_json_array() {
+        let json =
+            r#"[{"name":"Alice","address":"alice@example.com","variables":{"ORDER_ID":"A1"}}]"#;
+        let recipients = parse_automation_recipients(Some(json.into()), None).unwrap();
+        assert_eq!(recipients.len(), 1);
+        assert_eq!(recipients[0].name, "Alice");
+        assert_eq!(recipients[0].variables.as_ref().unwrap()["ORDER_ID"], "A1");
+    }
+
+    #[test]
+    fn test_mcp_tool_arg_builders_match_server_schemas() {
+        let top = build_top_lists_mcp_args(Some(10), Some(50));
+        assert_eq!(top, serde_json::json!({"limit": 10, "min_subscribers": 50}));
+
+        let cmp = build_compare_campaigns_mcp_args(&["CAM1".into(), "CAM2".into()]).unwrap();
+        assert_eq!(cmp, serde_json::json!({"campaign_sns": ["CAM1", "CAM2"]}));
+        assert!(build_compare_campaigns_mcp_args(&["ONLY_ONE".into()]).is_err());
+
+        let preflight = build_preflight_mcp_args("L1, L2", Some("news@acme.com")).unwrap();
+        assert_eq!(
+            preflight,
+            serde_json::json!({
+                "selected_lists": ["L1", "L2"],
+                "from_address": "news@acme.com"
+            })
+        );
+        assert!(build_preflight_mcp_args("", None).is_err());
+
+        let find = build_find_campaigns_mcp_args(
+            Some("Spring"),
+            "draft",
+            Some("mail"),
+            Some("2025-03-01"),
+            Some("2025-03-31"),
+            Some(0),
+            Some(20),
+        )
+        .unwrap();
+        assert_eq!(
+            find,
+            serde_json::json!({
+                "status": "DRAFT",
+                "keyword": "Spring",
+                "channel": "MAIL",
+                "start_date": "2025-03-01",
+                "end_date": "2025-03-31",
+                "page": 0,
+                "size": 20
+            })
+        );
+        assert!(
+            build_find_campaigns_mcp_args(None, "INVALID", None, None, None, None, None).is_err()
+        );
+    }
+
+    #[test]
     fn test_parse_automation_recipients_none() {
         let err = parse_automation_recipients(None, None).unwrap_err();
         assert!(matches!(err, NlError::Validation(_)));
+    }
+
+    #[test]
+    fn test_parse_automation_event_normalizes_and_validates() {
+        assert_eq!(parse_automation_event("TRIGGER").unwrap(), "TRIGGER");
+        assert_eq!(parse_automation_event("trigger").unwrap(), "TRIGGER");
+        assert_eq!(
+            parse_automation_event("  terminate  ").unwrap(),
+            "TERMINATE"
+        );
+        let err = parse_automation_event("welcome").unwrap_err();
+        assert_eq!(err.exit_code(), 2);
+        assert!(err.to_string().contains("Expected TRIGGER or TERMINATE"));
     }
 
     #[test]

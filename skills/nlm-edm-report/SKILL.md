@@ -59,9 +59,7 @@ Retrieve campaign reports, metrics, and performance data.
 
 ### summary (MCP)
 
-| Parameter | Required | Description |
-|-----------|----------|-------------|
-| `--days` | No | Number of days to look back (default: `30`) |
+No parameters required (returns the 10 most recent completed campaigns).
 
 ### clicks (MCP)
 
@@ -87,8 +85,8 @@ nlm edm report export --sn CAM12345 --wait --output report.csv
 # Get download link for a previously exported report
 nlm edm report download-link --sn CAM12345
 
-# Recent campaigns summary (last 7 days)
-nlm edm report summary --days 7
+# Recent campaigns summary (10 most recent completed campaigns)
+nlm edm report summary
 
 # Per-link click breakdown
 nlm edm report clicks --sn CAM12345
@@ -100,5 +98,5 @@ nlm edm report clicks --sn CAM12345
   than the general 2 req/s limit. The CLI enforces this automatically.
 - Export is asynchronous: `export` triggers the job, then use `download-link`
   to retrieve the result, or pass `--wait` to poll automatically.
-- MCP commands (`summary`, `clicks`) require an MCP connection (`NL_MCP_URL`).
+- MCP commands (`summary`, `clicks`) require an OAuth 2.1 Bearer access token (`NL_MCP_ACCESS_TOKEN` or `--mcp-access-token`); direct REST commands (`list`, `metrics`, `export`, `download-link`) use `NL_EDM_API_KEY`.
 
