@@ -26,21 +26,24 @@ async fn mount_init(server: &MockServer) {
     Mock::given(method("POST"))
         .and(path("/mcp"))
         .and(header("authorization", TEST_BEARER_HEADER))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {
-                    "tools": {}
-                },
-                "serverInfo": {
-                    "name": "newsleopard-mcp",
-                    "version": "1.0.0"
-                },
-                "sessionId": "test-session-123"
-            }
-        })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Mcp-Session-Id", "test-session-123")
+                .set_body_json(json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {
+                            "tools": {}
+                        },
+                        "serverInfo": {
+                            "name": "newsleopard-mcp",
+                            "version": "1.0.0"
+                        }
+                    }
+                })),
+        )
         .expect(1..)
         .mount(server)
         .await;
@@ -115,16 +118,19 @@ async fn test_mcp_list_tools() {
     Mock::given(method("POST"))
         .and(path("/mcp"))
         .and(header("authorization", TEST_BEARER_HEADER))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "test", "version": "1.0"},
-                "sessionId": "sess-1"
-            }
-        })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Mcp-Session-Id", "sess-1")
+                .set_body_json(json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "test", "version": "1.0"}
+                    }
+                })),
+        )
         .up_to_n_times(2) // init + notification
         .mount(&server)
         .await;
@@ -184,16 +190,19 @@ async fn test_mcp_call_tool_success() {
     Mock::given(method("POST"))
         .and(path("/mcp"))
         .and(header("authorization", TEST_BEARER_HEADER))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "test", "version": "1.0"},
-                "sessionId": "sess-2"
-            }
-        })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Mcp-Session-Id", "sess-2")
+                .set_body_json(json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "test", "version": "1.0"}
+                    }
+                })),
+        )
         .up_to_n_times(2)
         .mount(&server)
         .await;
@@ -238,16 +247,19 @@ async fn test_mcp_call_tool_is_error() {
     Mock::given(method("POST"))
         .and(path("/mcp"))
         .and(header("authorization", TEST_BEARER_HEADER))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "test", "version": "1.0"},
-                "sessionId": "sess-3"
-            }
-        })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Mcp-Session-Id", "sess-3")
+                .set_body_json(json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "test", "version": "1.0"}
+                    }
+                })),
+        )
         .up_to_n_times(2)
         .mount(&server)
         .await;
@@ -301,16 +313,19 @@ async fn test_mcp_jsonrpc_error() {
     Mock::given(method("POST"))
         .and(path("/mcp"))
         .and(header("authorization", TEST_BEARER_HEADER))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "test", "version": "1.0"},
-                "sessionId": "sess-4"
-            }
-        })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Mcp-Session-Id", "sess-4")
+                .set_body_json(json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "test", "version": "1.0"}
+                    }
+                })),
+        )
         .up_to_n_times(2)
         .mount(&server)
         .await;
@@ -361,7 +376,7 @@ async fn test_mcp_dry_run() {
         .call_tool("analyze_campaign", json!({"campaign_sn": "CAMP-001"}))
         .await;
 
-    // Should get DryRun error (from initialize).
+    // Should preview the actual tools/call payload rather than initialize.
     assert!(result.is_err());
     match result.unwrap_err() {
         NlError::DryRun(info) => {
@@ -370,9 +385,22 @@ async fn test_mcp_dry_run() {
             assert!(info.headers.contains_key("authorization"));
             assert!(!info.headers.contains_key("x-api-key"));
             assert!(info.headers["authorization"].starts_with("Bearer ****"));
+            let body = info.body.expect("dry-run should include JSON-RPC body");
+            assert_eq!(body["method"], "tools/call");
+            assert_eq!(body["params"]["name"], "analyze_campaign");
+            assert_eq!(body["params"]["arguments"]["campaign_sn"], "CAMP-001");
         }
         other => panic!("Expected DryRun error, got: {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn test_mcp_rejects_non_https_remote_url_with_bearer_token() {
+    let api_client = ApiClient::new(false, 0);
+    let mut mcp = McpClient::new(&api_client, TEST_ACCESS_TOKEN, "http://mcp.newsleopard.com");
+    let err = mcp.initialize().await.unwrap_err();
+    assert_eq!(err.exit_code(), 3);
+    assert!(err.to_string().contains("non-HTTPS MCP URL"));
 }
 
 // ─── Content Parsing ─────────────────────────────────────────────────────────
@@ -385,16 +413,19 @@ async fn test_mcp_call_tool_non_json_text() {
     Mock::given(method("POST"))
         .and(path("/mcp"))
         .and(header("authorization", TEST_BEARER_HEADER))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "test", "version": "1.0"},
-                "sessionId": "sess-5"
-            }
-        })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Mcp-Session-Id", "sess-5")
+                .set_body_json(json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "test", "version": "1.0"}
+                    }
+                })),
+        )
         .up_to_n_times(2)
         .mount(&server)
         .await;

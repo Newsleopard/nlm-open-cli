@@ -806,7 +806,7 @@ fn mcp_tools_without_bearer_token_fails_even_when_edm_api_key_set() {
         .assert()
         .code(3)
         .stderr(
-            predicate::str::contains("MCP server https://mcp.newsleopard.com/mcp requires")
+            predicate::str::contains("MCP endpoint https://mcp.newsleopard.com/mcp requires")
                 .and(predicate::str::contains("OAuth 2.1 Bearer access token"))
                 .and(predicate::str::contains("NL_MCP_ACCESS_TOKEN"))
                 .and(predicate::str::contains("NL_EDM_API_KEY")),
@@ -840,8 +840,21 @@ fn mcp_dry_run_uses_masked_bearer_token_without_edm_api_key() {
     .success()
     .stderr(
         predicate::str::contains("Bearer ****...78")
-            .and(predicate::str::contains("x-api-key").not()),
+            .and(predicate::str::contains("x-api-key").not())
+            .and(predicate::str::contains("\"method\": \"tools/call\""))
+            .and(predicate::str::contains("\"name\": \"analyze_campaign\""))
+            .and(predicate::str::contains("\"campaign_sn\": \"CAM123\"")),
     );
+}
+
+#[test]
+fn mcp_non_https_remote_url_with_bearer_token_fails_before_sending() {
+    nl().args(["mcp", "tools", "--dry-run"])
+        .env("NL_MCP_URL", "http://mcp.example.com")
+        .env("NL_MCP_ACCESS_TOKEN", "oauth-secret-token-78")
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("non-HTTPS MCP URL"));
 }
 
 #[test]
@@ -856,7 +869,10 @@ fn mcp_cli_flag_overrides_env_access_token() {
     .env("NL_MCP_ACCESS_TOKEN", "env-token-00")
     .assert()
     .success()
-    .stderr(predicate::str::contains("Bearer ****...99"));
+    .stderr(
+        predicate::str::contains("Bearer ****...99")
+            .and(predicate::str::contains("\"method\": \"tools/list\"")),
+    );
 }
 
 #[test]
@@ -868,7 +884,7 @@ fn dry_run_automation_trigger_includes_workflow_in_body() {
         "--workflow",
         "AUTO-WF-001",
         "--event",
-        "TRIGGER",
+        "trigger",
         "--recipients",
         "user@example.com",
         "--dry-run",
@@ -883,6 +899,25 @@ fn dry_run_automation_trigger_includes_workflow_in_body() {
     );
 }
 
+#[test]
+fn automation_trigger_rejects_invalid_event() {
+    nl().args([
+        "edm",
+        "automation",
+        "trigger",
+        "--workflow",
+        "AUTO-WF-001",
+        "--event",
+        "welcome",
+        "--recipients",
+        "user@example.com",
+    ])
+    .env("NL_EDM_API_KEY", "test-key-abc")
+    .assert()
+    .code(2)
+    .stderr(predicate::str::contains("Expected TRIGGER or TERMINATE"));
+}
+
 #[tokio::test]
 async fn edm_mcp_smart_commands_send_exact_server_schema_keys() {
     use serde_json::{json, Value};
@@ -893,17 +928,20 @@ async fn edm_mcp_smart_commands_send_exact_server_schema_keys() {
     Mock::given(method("POST"))
         .and(path("/mcp"))
         .and(header("authorization", "Bearer test-oauth-token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "newsleopard-mcp", "version": "1.0.0"},
-                "sessionId": "sess-e2e",
-                "content": [{"type": "text", "text": "{\"ok\":true}"}]
-            }
-        })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Mcp-Session-Id", "sess-e2e")
+                .set_body_json(json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "newsleopard-mcp", "version": "1.0.0"},
+                        "content": [{"type": "text", "text": "{\"ok\":true}"}]
+                    }
+                })),
+        )
         .mount(&server)
         .await;
 

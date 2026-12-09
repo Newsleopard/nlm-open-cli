@@ -55,9 +55,9 @@ nlm config set sn_api_key "your-sn-key" --profile staging
 # Set default output format
 nlm config set default_format table
 
-# Set MCP OAuth 2.1 Bearer access token and base URL
-nlm config set mcp_access_token "your-oauth-access-token"
+# Set MCP base URL (and optional short-lived OAuth 2.1 access token; prefer NL_MCP_ACCESS_TOKEN)
 nlm config set mcp_url "https://mcp.newsleopard.com"
+nlm config set mcp_access_token "your-oauth-access-token"
 ```
 
 ### `nlm config get KEY [--profile NAME]` — Get a Value
@@ -176,7 +176,7 @@ sn_api_key = "prod-sn-key"
 
 ## Environment Variable Overrides
 
-Environment variables take the highest precedence and override both config file values and CLI flags:
+Environment variables override config file values (`[profiles.*]` and `[default]`), while explicit CLI flags (`--mcp-access-token`, `--format`, `--profile`) take highest precedence:
 
 | Variable | Config Key | Description |
 |----------|------------|-------------|

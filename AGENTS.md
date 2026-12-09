@@ -55,7 +55,7 @@ nlm edm account balance
 | `nlm edm template list` | List all templates |
 | `nlm edm template get --id ID` | Get template by ID |
 | `nlm edm template save --campaign-sn SN --name NAME` | Save campaign as template (MCP) |
-| `nlm edm automation trigger --workflow WF --event E --recipients R` | Trigger automation |
+| `nlm edm automation trigger --workflow WF --event TRIGGER\|TERMINATE --recipients R` | Trigger or stop automation |
 | `nlm edm account balance` | Check email/SMS credits |
 
 ### Surenotify API — Transactional Messaging (14 endpoints)
@@ -141,9 +141,9 @@ nlm edm account balance
 | -------- | ----------- | --------- |
 | `NL_EDM_API_KEY` | EDM API key (`nlm edm` REST commands) | config file |
 | `NL_SN_API_KEY` | Surenotify API key (`nlm sn` REST commands) | config file |
-| `NL_MCP_ACCESS_TOKEN` | OAuth 2.1 Bearer access token for MCP commands | config file |
-| `NL_FORMAT` | Default output format | `--format` flag |
-| `NL_PROFILE` | Active profile name | `--profile` flag |
+| `NL_MCP_ACCESS_TOKEN` | OAuth 2.1 Bearer access token for MCP commands | config file (overridden by `--mcp-access-token`) |
+| `NL_FORMAT` | Default output format | config file (overridden by `--format`) |
+| `NL_PROFILE` | Active profile name | default profile (overridden by `--profile`) |
 | `NL_MCP_URL` | MCP server base URL (`nlm` uses the `/mcp` endpoint) | config file |
 
 **Precedence**: CLI flag (`--mcp-access-token`) > env var > profile setting > default
@@ -152,6 +152,8 @@ Published MCP endpoints (require OAuth 2.1 `Authorization: Bearer <token>`; `x-a
 
 - `https://mcp.newsleopard.com/mcp` — JSON-RPC endpoint used by `nlm mcp`
 - `https://mcp.newsleopard.com/sse` — POST-only SSE response path for compatible MCP clients
+
+`nlm` does not include an interactive OAuth login or token refresh flow; MCP access tokens issued by `https://mcp.newsleopard.com` are short-lived (expired tokens return HTTP 401). Prefer `NL_EDM_API_KEY` / `NL_SN_API_KEY` REST commands for general CLI and automation workflows without an externally issued OAuth token.
 
 ## AI Agent Skills
 

@@ -15,13 +15,13 @@ metadata:
 
 > **Prerequisites:** `nlm-shared` (global flags, output formats), `nlm-edm` (auth, rate limits)
 
-Trigger automation workflows in the Newsleopard EDM system.
+Trigger or stop automation workflows in the Newsleopard EDM system.
 
 ## Commands
 
 | Command | Description |
 |---------|-------------|
-| `nlm edm automation trigger` | Trigger an automation workflow |
+| `nlm edm automation trigger` | Trigger or terminate an automation workflow |
 
 ## Parameter Reference
 
@@ -30,25 +30,29 @@ Trigger automation workflows in the Newsleopard EDM system.
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `--workflow` | Yes | Workflow identifier |
-| `--event` | Yes | Event name to trigger |
-| `--recipients` | No* | Comma-separated recipient emails |
-| `--recipients-file` | No* | File with recipient emails (one per line) |
+| `--event` | Yes | Automation action: `TRIGGER` (start) or `TERMINATE` (stop) |
+| `--recipients` | No* | Comma-separated recipient emails or JSON recipient array |
+| `--recipients-file` | No* | File with recipient emails (one per line) or JSON recipient array |
 
 *One of `--recipients` or `--recipients-file` is required (mutually exclusive).
 
 ## Examples
 
 ```bash
-# Trigger a welcome automation for specific recipients
-nlm edm automation trigger --workflow AUTO001 --event welcome \
+# Start an automation workflow for specific recipients
+nlm edm automation trigger --workflow AUTO001 --event TRIGGER \
   --recipients user@example.com,new@example.com
 
 # Trigger from a recipients file
-nlm edm automation trigger --workflow AUTO001 --event onboarding \
+nlm edm automation trigger --workflow AUTO001 --event TRIGGER \
   --recipients-file new_signups.txt
 
+# Stop an active automation workflow for a recipient
+nlm edm automation trigger --workflow AUTO001 --event TERMINATE \
+  --recipients user@example.com
+
 # Dry-run to preview
-nlm edm automation trigger --workflow AUTO001 --event welcome \
+nlm edm automation trigger --workflow AUTO001 --event TRIGGER \
   --recipients user@example.com --dry-run
 ```
 
@@ -56,5 +60,6 @@ nlm edm automation trigger --workflow AUTO001 --event welcome \
 
 - Automation workflows must be pre-configured in the Newsleopard dashboard
   before they can be triggered via the CLI.
+- `--event` accepts `TRIGGER` or `TERMINATE` (case-insensitive, normalized to uppercase); other values fail client-side validation with exit code 2.
 - The `--recipients` and `--recipients-file` flags are mutually exclusive.
 

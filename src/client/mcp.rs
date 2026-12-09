@@ -67,15 +67,41 @@ pub fn normalize_bearer_token(token: &str) -> Option<String> {
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("bearer") {
         return None;
     }
-    let stripped = if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("bearer ") {
-        trimmed[7..].trim()
-    } else {
-        trimmed
+    let stripped = match trimmed.get(..7) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("bearer ") => {
+            trimmed.get(7..).unwrap_or_default().trim()
+        }
+        _ => trimmed,
     };
     if stripped.is_empty() {
         None
     } else {
         Some(stripped.to_string())
+    }
+}
+
+// RFC 6750 §5.3 requires TLS when transmitting Bearer tokens over the network;
+// RFC 8252 §8.3 / MCP Streamable HTTP permit plaintext HTTP only on loopback.
+fn is_secure_mcp_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    match parsed.scheme() {
+        "https" => true,
+        "http" => {
+            if host.eq_ignore_ascii_case("localhost") {
+                return true;
+            }
+            let raw_ip = host.trim_start_matches('[').trim_end_matches(']');
+            raw_ip
+                .parse::<std::net::IpAddr>()
+                .map(|ip| ip.is_loopback())
+                .unwrap_or(false)
+        }
+        _ => false,
     }
 }
 
@@ -125,16 +151,38 @@ impl<'a> McpClient<'a> {
         format!("{}/mcp", self.base_url)
     }
 
-    fn ensure_auth(&self) -> Result<(), NlError> {
+    /// Validates MCP authentication and transport security before sending any request.
+    pub fn ensure_auth(&self) -> Result<(), NlError> {
+        self.ensure_auth_with_hint(None)
+    }
+
+    /// Validates MCP authentication and transport security with an optional
+    /// command-specific REST alternative hint.
+    pub fn ensure_auth_with_hint(&self, rest_hint: Option<&str>) -> Result<(), NlError> {
         if self.access_token.is_none() && is_newsleopard_mcp_url(&self.base_url) {
-            return Err(NlError::Auth(
+            let guidance = rest_hint.unwrap_or(
+                "Direct `nlm edm ...` REST commands (e.g. `nlm edm account balance`, \
+                 `nlm edm contacts list-groups`, `nlm edm campaign status`, `nlm edm report list`, \
+                 `nlm edm report metrics`, `nlm edm template list`) authenticate with NL_EDM_API_KEY.",
+            );
+            return Err(NlError::Auth(format!(
                 "MCP endpoint https://mcp.newsleopard.com/mcp requires an OAuth 2.1 Bearer access \
                  token (x-api-key is rejected with HTTP 401). Set NL_MCP_ACCESS_TOKEN, pass \
-                 --mcp-access-token, or run `nlm config set mcp_access_token <token>`; whereas \
-                 `nlm edm ...` REST commands authenticate with NL_EDM_API_KEY."
-                    .to_string(),
-            ));
+                 --mcp-access-token, or run `nlm config set mcp_access_token <token>`. {guidance}"
+            )));
         }
+
+        if self.access_token.is_some() {
+            let url = self.mcp_url();
+            if !is_secure_mcp_url(&url) {
+                return Err(NlError::Auth(format!(
+                    "Refusing to send OAuth 2.1 Bearer access token over non-HTTPS MCP URL '{url}' \
+                     (RFC 6750 §5.3). Configure an https:// URL via NL_MCP_URL / mcp_url \
+                     (plaintext http:// is only permitted for loopback hosts: localhost, 127.0.0.1, [::1])."
+                )));
+            }
+        }
+
         Ok(())
     }
 
@@ -187,14 +235,25 @@ impl<'a> McpClient<'a> {
             })),
         };
 
-        let resp = self.send_raw(&request).await?;
+        let (resp, header_session_id) = self.send_raw(&request).await?;
 
-        // Extract session ID from response if the server provides one.
-        if let Some(result) = &resp.result {
+        // Extract session ID from the Mcp-Session-Id HTTP response header (Streamable HTTP spec),
+        // falling back to result.sessionId if provided in JSON.
+        if let Some(sid) = header_session_id {
+            self.session_id = Some(sid);
+        } else if let Some(result) = &resp.result {
             if let Some(sid) = result.get("sessionId").and_then(|v| v.as_str()) {
                 self.session_id = Some(sid.to_string());
             }
         }
+
+        self.send_initialized_notification().await?;
+
+        Ok(())
+    }
+
+    async fn send_initialized_notification(&self) -> Result<(), NlError> {
+        self.ensure_auth()?;
 
         // Send initialized notification (no response expected, fire-and-forget).
         // JSON-RPC notifications MUST NOT include an "id" field.
@@ -213,7 +272,7 @@ impl<'a> McpClient<'a> {
         if let Some(ref sid) = self.session_id {
             req = req.header("mcp-session-id", sid);
         }
-        // Best-effort: ignore errors on the notification.
+        // Best-effort: ignore network/response errors on the notification.
         let _ = req.json(&notif).send().await;
 
         Ok(())
@@ -221,7 +280,9 @@ impl<'a> McpClient<'a> {
 
     /// Lists all available MCP tools.
     pub async fn list_tools(&mut self) -> Result<Vec<ToolInfo>, NlError> {
-        self.ensure_initialized().await?;
+        if !self.client.dry_run {
+            self.ensure_initialized().await?;
+        }
 
         let result = self.rpc_call("tools/list", None).await?;
 
@@ -248,7 +309,9 @@ impl<'a> McpClient<'a> {
     ///
     /// This is the core method used by both `nl mcp call` and named subcommand aliases.
     pub async fn call_tool(&mut self, name: &str, args: Value) -> Result<Value, NlError> {
-        self.ensure_initialized().await?;
+        if !self.client.dry_run {
+            self.ensure_initialized().await?;
+        }
 
         let params = serde_json::json!({
             "name": name,
@@ -318,7 +381,7 @@ impl<'a> McpClient<'a> {
             return Err(err);
         }
 
-        let resp = self.send_raw(&request_body).await?;
+        let (resp, _) = self.send_raw(&request_body).await?;
 
         if let Some(err) = resp.error {
             // Preserve negative JSON-RPC error codes (e.g., -32601) safely as Option<i64>.
@@ -338,8 +401,14 @@ impl<'a> McpClient<'a> {
         })
     }
 
-    /// Low-level: sends a JSON-RPC request with retry.
-    async fn send_raw(&self, request: &JsonRpcRequest) -> Result<JsonRpcResponse, NlError> {
+    /// Low-level: sends a JSON-RPC request with retry, returning the parsed JSON-RPC
+    /// envelope together with any `Mcp-Session-Id` HTTP response header.
+    async fn send_raw(
+        &self,
+        request: &JsonRpcRequest,
+    ) -> Result<(JsonRpcResponse, Option<String>), NlError> {
+        self.ensure_auth()?;
+
         let url = self.mcp_url();
         let access_token = self.access_token.clone();
         let session_id = self.session_id.clone();
@@ -370,6 +439,11 @@ impl<'a> McpClient<'a> {
                     .await
                     .map_err(|e| NlError::Network(e.to_string()))?;
                 let status = response.status().as_u16();
+                let resp_session_id = response
+                    .headers()
+                    .get("mcp-session-id")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
                 let elapsed = start.elapsed().as_millis();
 
                 match status {
@@ -377,8 +451,10 @@ impl<'a> McpClient<'a> {
                         let text = response.text().await.unwrap_or_default();
                         Err(NlError::Auth(format!(
                             "MCP authentication failed (HTTP {status}): {text}. \
-                             Ensure NL_MCP_ACCESS_TOKEN / --mcp-access-token is a valid OAuth 2.1 \
-                             Bearer access token (https://mcp.newsleopard.com/mcp rejects x-api-key; \
+                             Ensure NL_MCP_ACCESS_TOKEN / --mcp-access-token is a valid, \
+                             non-expired OAuth 2.1 Bearer access token (`nlm` does not \
+                             auto-refresh short-lived OAuth tokens, and \
+                             https://mcp.newsleopard.com/mcp rejects x-api-key; \
                              `nlm edm ...` REST commands use NL_EDM_API_KEY)."
                         )))
                     }
@@ -410,7 +486,7 @@ impl<'a> McpClient<'a> {
                                 code: None,
                                 message: format!("Failed to parse MCP JSON-RPC response: {e}"),
                             })?;
-                        Ok(parsed)
+                        Ok((parsed, resp_session_id))
                     }
                 }
             }
@@ -556,9 +632,52 @@ mod tests {
             normalize_bearer_token("  bearer   eyJabc  "),
             Some("eyJabc".to_string())
         );
+        // Multibyte UTF-8 input where byte index 7 falls inside a CJK character must not panic.
+        assert_eq!(
+            normalize_bearer_token("你好世界"),
+            Some("你好世界".to_string())
+        );
+        assert_eq!(
+            normalize_bearer_token("Bearer 你好世界"),
+            Some("你好世界".to_string())
+        );
         assert_eq!(normalize_bearer_token(""), None);
         assert_eq!(normalize_bearer_token("   "), None);
         assert_eq!(normalize_bearer_token("Bearer "), None);
+    }
+
+    #[test]
+    fn test_is_secure_mcp_url() {
+        assert!(is_secure_mcp_url("https://mcp.newsleopard.com/mcp"));
+        assert!(is_secure_mcp_url("http://127.0.0.1:8787/mcp"));
+        assert!(is_secure_mcp_url("http://[::1]:8787/mcp"));
+        assert!(is_secure_mcp_url("http://localhost:8787/mcp"));
+        assert!(!is_secure_mcp_url("http://mcp.newsleopard.com/mcp"));
+        assert!(!is_secure_mcp_url("http://example.com/mcp"));
+        assert!(!is_secure_mcp_url("http://192.168.1.10:8787/mcp"));
+        assert!(!is_secure_mcp_url("ftp://mcp.newsleopard.com/mcp"));
+        assert!(!is_secure_mcp_url("not-a-url"));
+    }
+
+    #[tokio::test]
+    async fn test_non_https_url_with_bearer_token_is_rejected_on_all_paths() {
+        let client = ApiClient::new(true, 0);
+        let mut mcp = McpClient::new(&client, "secret-oauth-token", "http://mcp.example.com");
+
+        let init_err = mcp.initialize().await.unwrap_err();
+        assert_eq!(init_err.exit_code(), 3);
+        assert!(init_err.to_string().contains("non-HTTPS MCP URL"));
+
+        let notif_err = mcp.send_initialized_notification().await.unwrap_err();
+        assert_eq!(notif_err.exit_code(), 3);
+        assert!(notif_err.to_string().contains("non-HTTPS MCP URL"));
+
+        let call_err = mcp
+            .call_tool("analyze_campaign", serde_json::json!({"campaign_sn": "C1"}))
+            .await
+            .unwrap_err();
+        assert_eq!(call_err.exit_code(), 3);
+        assert!(call_err.to_string().contains("non-HTTPS MCP URL"));
     }
 
     #[test]

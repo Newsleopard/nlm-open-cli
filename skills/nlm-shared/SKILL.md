@@ -67,7 +67,7 @@ nlm config set sn_api_key  "your-sn-key"
 
 ### Environment Variable Overrides
 
-Environment variables take highest precedence and override all config and flags:
+Environment variables override config file values (while explicit CLI flags such as `--mcp-access-token`, `--format`, and `--profile` override environment variables):
 
 ```bash
 export NL_EDM_API_KEY="your-edm-key"
@@ -259,8 +259,8 @@ Non-transient errors (4xx other than 429) are permanent failures with no retry.
 
 ### Precedence Order (highest to lowest)
 
-1. **Environment variable** (`NL_*`)
-2. **CLI flag** (`--format`, `--profile`)
+1. **CLI flag** (`--mcp-access-token`, `--format`, `--profile`)
+2. **Environment variable** (`NL_*`)
 3. **Profile config** (`[profiles.staging]` section)
 4. **Default config** (`[default]` section)
 5. **Built-in defaults** (format=json, profile=default)

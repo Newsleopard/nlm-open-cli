@@ -31,7 +31,7 @@ use crate::cli::{
     ProfileCommand,
 };
 use crate::client::edm::EdmClient;
-use crate::client::mcp::{is_newsleopard_mcp_url, normalize_bearer_token, McpClient};
+use crate::client::mcp::{normalize_bearer_token, McpClient};
 use crate::client::surenotify::SurenotifyClient;
 use crate::client::ApiClient;
 use crate::config::{self, ResolvedConfig};
@@ -141,20 +141,9 @@ fn build_mcp_client<'a>(
     mcp_token: Option<&str>,
     rest_hint: Option<&str>,
 ) -> Result<McpClient<'a>, NlError> {
-    let base_url = config.mcp_url();
-    if mcp_token.is_none() && is_newsleopard_mcp_url(base_url) {
-        let guidance = rest_hint.unwrap_or(
-            "Whereas `nlm edm ...` REST commands (e.g. `nlm edm account balance`, \
-             `nlm edm contacts list-groups`, `nlm edm campaign status`, `nlm edm report list`, \
-             `nlm edm report metrics`, `nlm edm template list`) work directly with NL_EDM_API_KEY.",
-        );
-        return Err(NlError::Auth(format!(
-            "MCP server https://mcp.newsleopard.com/mcp requires an OAuth 2.1 Bearer access token \
-             (x-api-key is rejected with HTTP 401). Set NL_MCP_ACCESS_TOKEN, pass --mcp-access-token, \
-             or run `nlm config set mcp_access_token <token>`. {guidance}"
-        )));
-    }
-    Ok(McpClient::with_optional_token(client, mcp_token, base_url))
+    let mcp = McpClient::with_optional_token(client, mcp_token, config.mcp_url());
+    mcp.ensure_auth_with_hint(rest_hint)?;
+    Ok(mcp)
 }
 
 async fn execute_mcp(
@@ -713,6 +702,7 @@ async fn execute_automation(cmd: AutomationCommand, edm: &EdmClient<'_>) -> Resu
             recipients,
             recipients_file,
         } => {
+            let event = parse_automation_event(&event)?;
             let recipient_list = parse_automation_recipients(recipients, recipients_file)?;
             let request = AutomationTriggerRequest {
                 workflow,
@@ -721,6 +711,16 @@ async fn execute_automation(cmd: AutomationCommand, edm: &EdmClient<'_>) -> Resu
             };
             edm.trigger_automation(&request).await
         }
+    }
+}
+
+fn parse_automation_event(event: &str) -> Result<String, NlError> {
+    let normalized = event.trim().to_ascii_uppercase();
+    match normalized.as_str() {
+        "TRIGGER" | "TERMINATE" => Ok(normalized),
+        _ => Err(NlError::Validation(format!(
+            "Invalid automation event '{event}'. Expected TRIGGER or TERMINATE"
+        ))),
     }
 }
 
@@ -1662,6 +1662,19 @@ mod tests {
     fn test_parse_automation_recipients_none() {
         let err = parse_automation_recipients(None, None).unwrap_err();
         assert!(matches!(err, NlError::Validation(_)));
+    }
+
+    #[test]
+    fn test_parse_automation_event_normalizes_and_validates() {
+        assert_eq!(parse_automation_event("TRIGGER").unwrap(), "TRIGGER");
+        assert_eq!(parse_automation_event("trigger").unwrap(), "TRIGGER");
+        assert_eq!(
+            parse_automation_event("  terminate  ").unwrap(),
+            "TERMINATE"
+        );
+        let err = parse_automation_event("welcome").unwrap_err();
+        assert_eq!(err.exit_code(), 2);
+        assert!(err.to_string().contains("Expected TRIGGER or TERMINATE"));
     }
 
     #[test]

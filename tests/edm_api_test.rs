@@ -538,7 +538,7 @@ async fn test_trigger_automation() {
         .and(header("x-api-key", TEST_API_KEY))
         .and(body_json(json!({
             "workflow": "AUTO001",
-            "event": "order_complete",
+            "event": "TRIGGER",
             "recipients": [
                 {
                     "name": "Alice",
@@ -559,7 +559,7 @@ async fn test_trigger_automation() {
     let edm = EdmClient::new_with_base_url(&api_client, TEST_API_KEY, &server.uri());
     let request = AutomationTriggerRequest {
         workflow: "AUTO001".into(),
-        event: "order_complete".into(),
+        event: "TRIGGER".into(),
         recipients: vec![AutomationRecipient {
             name: "Alice".into(),
             address: "alice@example.com".into(),

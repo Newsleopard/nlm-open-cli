@@ -647,7 +647,7 @@ mod tests {
     fn test_automation_trigger_request() {
         let req = AutomationTriggerRequest {
             workflow: "AUTO001".into(),
-            event: "order_complete".into(),
+            event: "TRIGGER".into(),
             recipients: vec![AutomationRecipient {
                 name: "John".into(),
                 address: "john@example.com".into(),
@@ -656,7 +656,7 @@ mod tests {
         };
         let json = serde_json::to_value(&req).unwrap();
         assert_eq!(json["workflow"], "AUTO001");
-        assert_eq!(json["event"], "order_complete");
+        assert_eq!(json["event"], "TRIGGER");
         assert_eq!(json["recipients"][0]["variables"]["order_id"], "12345");
     }
 

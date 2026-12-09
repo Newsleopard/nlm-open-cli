@@ -24,21 +24,25 @@ The MCP client uses the **JSON-RPC 2.0** protocol to communicate with the server
 ## Prerequisites
 
 Public `https://mcp.newsleopard.com/mcp` and `/sse` require an OAuth 2.1 Bearer access token
-(`Authorization: Bearer <token>`) and reject `x-api-key` with HTTP 401. Configure your token first:
+(`Authorization: Bearer <token>`) and reject `x-api-key` with HTTP 401.
+
+`nlm` does **not** include an interactive OAuth browser login or automatic token refresh flow:
+MCP commands are intended for callers that already hold a short-lived OAuth 2.1 access token
+issued by the `https://mcp.newsleopard.com` OAuth 2.1 authorization server (expired tokens return
+HTTP 401). For standard CLI, scripting, and CI/CD workflows without an externally issued OAuth
+token, use `nlm edm ...` / `nlm sn ...` REST commands directly with `NL_EDM_API_KEY` /
+`NL_SN_API_KEY`.
 
 ```bash
-# Set via environment variable
+# Pass a short-lived OAuth 2.1 access token via environment variable (recommended)
 export NL_MCP_ACCESS_TOKEN="your-oauth-access-token"
 
-# Or persist in config (~/.config/nl/config.toml)
-nlm config set mcp_access_token "your-oauth-access-token"
+# Or pass per command
+nlm mcp tools --mcp-access-token "your-oauth-access-token"
 
-# Optional: override MCP server base URL (default: https://mcp.newsleopard.com)
+# Optional: override MCP server base URL (default: https://mcp.newsleopard.com; HTTPS required for non-loopback hosts)
 export NL_MCP_URL="https://mcp.newsleopard.com"
 ```
-
-You can also pass `--mcp-access-token <token>` on individual commands. Direct `nlm edm ...` REST
-commands continue to use `NL_EDM_API_KEY`.
 
 Published MCP endpoints:
 

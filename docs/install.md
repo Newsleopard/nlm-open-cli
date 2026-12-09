@@ -103,7 +103,7 @@ nlm config init
 
 Config is stored at `~/.config/nl/config.toml` with file permissions 600.
 
-**Credential precedence:** Environment variable > CLI flag > Profile config > `[default]` section.
+**Credential precedence:** CLI flag (`--mcp-access-token`, `--format`, `--profile`) > Environment variable (`NL_*`) > Profile config > `[default]` section.
 
 ### Step 3: Verify
 

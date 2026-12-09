@@ -151,7 +151,6 @@ Located at `~/.config/nl/config.toml`:
 [default]
 edm_api_key = "your-edm-key"
 sn_api_key = "your-sn-key"
-mcp_access_token = "your-oauth-access-token"
 default_format = "json"
 
 [staging]
@@ -165,15 +164,17 @@ sn_api_key = "staging-sn-key"
 |----------|---------|
 | `NL_EDM_API_KEY` | EDM API key (`nlm edm` REST commands) |
 | `NL_SN_API_KEY` | Surenotify API key (`nlm sn` REST commands) |
-| `NL_MCP_ACCESS_TOKEN` | OAuth 2.1 Bearer access token for MCP commands (`nlm mcp` and MCP-backed `nlm edm` smart commands) |
+| `NL_MCP_ACCESS_TOKEN` | Short-lived OAuth 2.1 Bearer access token for MCP commands (`nlm mcp` and MCP-backed `nlm edm` smart commands) |
 | `NL_PROFILE` | Active profile name (default: `default`) |
 | `NL_FORMAT` | Default output format (default: `json`) |
-| `NL_MCP_URL` | MCP server base URL (default: `https://mcp.newsleopard.com`; `nlm` uses the `/mcp` endpoint) |
+| `NL_MCP_URL` | MCP server base URL (default: `https://mcp.newsleopard.com`; HTTPS required for non-loopback hosts when sending a Bearer token) |
 
 Published MCP endpoints (require OAuth 2.1 `Authorization: Bearer <token>`; `x-api-key` is not accepted):
 
 - `https://mcp.newsleopard.com/mcp` — JSON-RPC endpoint used by `nlm mcp`
 - `https://mcp.newsleopard.com/sse` — POST-only SSE response path for compatible MCP clients
+
+> **Note on MCP tokens:** `nlm` does not perform interactive OAuth browser login or automatic token refresh. OAuth 2.1 access tokens issued by `https://mcp.newsleopard.com` are short-lived and return HTTP `401` once expired (prefer passing them via `NL_MCP_ACCESS_TOKEN` or `--mcp-access-token` rather than storing them long-term in `config.toml`). For general CLI, scripting, and CI/CD usage without an externally issued OAuth token, use `nlm edm ...` and `nlm sn ...` REST commands directly with `NL_EDM_API_KEY` / `NL_SN_API_KEY`.
 
 ## Global Flags
 

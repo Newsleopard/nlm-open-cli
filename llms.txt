@@ -45,7 +45,7 @@ Precedence: CLI flag (`--mcp-access-token`) > environment variable > profile set
 
 Multi-profile support: `nlm config set edm_api_key "..." --profile staging`
 
-Public `https://mcp.newsleopard.com/mcp` and `/sse` require an OAuth 2.1 Bearer access token (`NL_MCP_ACCESS_TOKEN`, `--mcp-access-token`, or `nlm config set mcp_access_token <token>`) and reject `x-api-key` with HTTP 401. Use `nlm edm ...` / `nlm sn ...` REST commands directly with `NL_EDM_API_KEY` / `NL_SN_API_KEY`.
+Public `https://mcp.newsleopard.com/mcp` and `/sse` require an OAuth 2.1 Bearer access token (`NL_MCP_ACCESS_TOKEN` or `--mcp-access-token`) and reject `x-api-key` with HTTP 401. `nlm` does not perform interactive OAuth login or token refresh: OAuth 2.1 access tokens issued by `https://mcp.newsleopard.com` are short-lived and return HTTP 401 when expired. For general CLI, scripting, and CI/CD workflows without an externally issued OAuth token, use `nlm edm ...` / `nlm sn ...` REST commands directly with `NL_EDM_API_KEY` / `NL_SN_API_KEY`.
 
 Published MCP endpoints:
 
