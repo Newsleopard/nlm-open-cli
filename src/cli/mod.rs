@@ -24,11 +24,12 @@ EXAMPLES:\n  \
   nlm sn email send --to a@b.com ...       # Send transactional email\n  \
   nlm mcp tools                            # Discover MCP tools (for AI agents)\n\n\
 ENVIRONMENT VARIABLES:\n  \
-  NL_EDM_API_KEY    EDM API key (overrides config file)\n  \
-  NL_SN_API_KEY     Surenotify API key (overrides config file)\n  \
-  NL_FORMAT         Default output format (json|table|yaml|csv)\n  \
-  NL_PROFILE        Config profile name (default: \"default\")\n  \
-  NL_MCP_URL        MCP server base URL (nlm uses the /mcp endpoint)",
+  NL_EDM_API_KEY       EDM API key (overrides config file)\n  \
+  NL_SN_API_KEY        Surenotify API key (overrides config file)\n  \
+  NL_MCP_ACCESS_TOKEN  OAuth 2.1 Bearer access token for MCP commands\n  \
+  NL_FORMAT            Default output format (json|table|yaml|csv)\n  \
+  NL_PROFILE           Config profile name (default: \"default\")\n  \
+  NL_MCP_URL           MCP server base URL (nlm uses the /mcp endpoint)",
     version
 )]
 pub struct NlCli {
@@ -42,6 +43,10 @@ pub struct NlCli {
     /// Config profile
     #[arg(long, global = true, default_value = "default", env = "NL_PROFILE")]
     pub profile: String,
+
+    /// OAuth 2.1 Bearer access token for MCP commands (overrides NL_MCP_ACCESS_TOKEN and config)
+    #[arg(long, global = true)]
+    pub mcp_access_token: Option<String>,
 
     /// Preview request without executing
     #[arg(long, global = true)]
@@ -75,7 +80,9 @@ pub enum Command {
         long_about = "MCP (Model Context Protocol) tool discovery and invocation.\n\n\
         AI agents can use 'nlm mcp tools' to list all available tools with their descriptions\n\
         and parameter schemas, then 'nlm mcp call <tool_name>' to invoke any tool.\n\n\
-        Requires NL_MCP_URL to be configured (default base URL: https://mcp.newsleopard.com; nlm sends requests to /mcp)."
+        Requires an OAuth 2.1 Bearer access token via NL_MCP_ACCESS_TOKEN, --mcp-access-token, or\n\
+        `nlm config set mcp_access_token <token>` when calling https://mcp.newsleopard.com/mcp\n\
+        (override base URL with NL_MCP_URL)."
     )]
     Mcp(mcp::McpArgs),
 
@@ -139,10 +146,11 @@ pub enum ConfigCommand {
     /// Set a configuration value
     #[command(after_long_help = "EXAMPLES:\n  \
         nlm config set edm_api_key \"your-key\"\n  \
+        nlm config set mcp_access_token \"your-oauth-token\"\n  \
         nlm config set default_format table\n  \
         nlm config set sn_api_key \"key\" --profile staging")]
     Set {
-        /// Configuration key (e.g. edm_api_key, sn_api_key, default_format)
+        /// Configuration key (edm_api_key, sn_api_key, default_format, mcp_url, mcp_access_token)
         key: String,
 
         /// Value to set

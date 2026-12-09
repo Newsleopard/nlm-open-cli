@@ -24,5 +24,5 @@ We will acknowledge your report within 48 hours and aim to provide a fix within 
 
 - API keys are stored in `~/.config/nl/config.toml` with restricted file permissions (600).
 - API keys are never printed to stdout or included in logs.
-- `nl config list` masks key values in output.
-- The `--dry-run` flag masks the `x-api-key` header value.
+- `nl config list` masks key and token values in output.
+- The `--dry-run` flag masks the `x-api-key` and `Authorization: Bearer` header values.

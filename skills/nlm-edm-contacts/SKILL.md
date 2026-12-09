@@ -86,6 +86,7 @@ Manage contact groups and imports for the Newsleopard EDM API.
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `--limit` | No | Maximum number of lists to return |
+| `--min-subscribers` | No | Minimum subscriber count filter |
 
 ## Examples
 
@@ -121,5 +122,5 @@ nlm edm contacts top-lists --limit 5
 
 - Import operations are asynchronous. Use `--wait` with `import-file` or
   poll manually with `import-status` to track progress.
-- The `top-lists` command requires an MCP connection (`NL_MCP_URL`).
+- The `top-lists` command invokes MCP and requires an OAuth 2.1 Bearer token (`NL_MCP_ACCESS_TOKEN` / `--mcp-access-token`); for direct `NL_EDM_API_KEY` access, use `nlm edm contacts list-groups`.
 

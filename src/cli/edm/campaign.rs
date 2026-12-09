@@ -142,24 +142,62 @@ EXAMPLE:\n  \
     /// Compare 2-5 campaigns side by side (via MCP)
     #[command(after_long_help = "EXAMPLE:\n  nlm edm campaign compare --sns CAM001 CAM002 CAM003")]
     Compare {
-        /// Campaign SNs to compare (2-5)
-        #[arg(long, num_args = 2..=5)]
+        /// Campaign SNs to compare (2-5, space- or comma-separated)
+        #[arg(long, num_args = 1..=5, value_delimiter = ',')]
         sns: Vec<String>,
     },
 
-    /// Pre-flight check before sending a campaign (via MCP)
-    #[command(after_long_help = "EXAMPLE:\n  nlm edm campaign preflight --sn CAM12345")]
+    /// Pre-flight check before creating/sending a campaign (via MCP)
+    #[command(after_long_help = "EXAMPLES:\n  \
+        nlm edm campaign preflight --lists L1,L2\n  \
+        nlm edm campaign preflight --lists L1,L2 --from-address news@acme.com")]
     Preflight {
-        /// Campaign SN
+        /// Comma-separated target contact list SNs to validate
+        #[arg(long, visible_alias = "selected-lists")]
+        lists: String,
+
+        /// Optional sender email address to validate
         #[arg(long)]
-        sn: String,
+        from_address: Option<String>,
     },
 
-    /// Search campaigns by keyword or criteria (via MCP)
-    #[command(after_long_help = "EXAMPLE:\n  nlm edm campaign find \"March newsletter\"")]
+    /// Search campaigns by status, keyword, or date range (via MCP)
+    #[command(after_long_help = "EXAMPLES:\n  \
+        nlm edm campaign find \"March newsletter\"\n  \
+        nlm edm campaign find --status DRAFT\n  \
+        nlm edm campaign find --keyword \"Promo\" --status COMPLETE --channel MAIL")]
     Find {
-        /// Search query
-        query: String,
+        /// Campaign name keyword (positional, or use --keyword)
+        #[arg(conflicts_with = "keyword")]
+        query: Option<String>,
+
+        /// Campaign name keyword (substring match)
+        #[arg(long)]
+        keyword: Option<String>,
+
+        /// Campaign status filter: DRAFT, PENDING, or COMPLETE
+        #[arg(long, default_value = "COMPLETE")]
+        status: String,
+
+        /// Channel filter: MAIL or SMS
+        #[arg(long)]
+        channel: Option<String>,
+
+        /// Start date (YYYY-MM-DD)
+        #[arg(long)]
+        start_date: Option<String>,
+
+        /// End date (YYYY-MM-DD)
+        #[arg(long)]
+        end_date: Option<String>,
+
+        /// Page number (0-indexed)
+        #[arg(long)]
+        page: Option<u32>,
+
+        /// Results per page
+        #[arg(long)]
+        size: Option<u32>,
     },
 
     /// Get the best time to send campaigns (via MCP)

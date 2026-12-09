@@ -59,10 +59,10 @@ Download the pre-built binary for the user's platform from https://github.com/Ne
 
 After downloading, make the binary executable (`chmod +x nlm`) and move it to a directory in `$PATH`.
 
-**Fallback — Cargo (if Rust toolchain is available):**
+**Fallback — Cargo from Git (if Rust toolchain is available):**
 
 ```bash
-cargo install nlm-cli
+cargo install --git https://github.com/Newsleopard/nlm-open-cli
 ```
 
 **Verify installation:**
@@ -85,6 +85,9 @@ export NL_EDM_API_KEY="<ask user for key>"
 
 # Surenotify API (transactional email/SMS)
 export NL_SN_API_KEY="<ask user for key>"
+
+# Optional: OAuth 2.1 Bearer access token for MCP commands (https://mcp.newsleopard.com/mcp)
+export NL_MCP_ACCESS_TOKEN="<optional oauth access token>"
 ```
 
 **For persistent configuration:**

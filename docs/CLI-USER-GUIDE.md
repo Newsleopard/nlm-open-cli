@@ -5,16 +5,18 @@
 ### 1.1 安裝
 
 ```bash
-# Homebrew (macOS / Linux)
-brew install newsleopard/tap/nlm
+# npm（推薦，自動下載預編譯執行檔）
+npm install -g @newsleopard/nlm-cli
 
-# Cargo
-cargo install nlm-cli
+# Cargo（從 GitHub 原始碼安裝）
+cargo install --git https://github.com/Newsleopard/nlm-open-cli
 
-# 從原始碼
+# 從原始碼編譯
 git clone https://github.com/Newsleopard/nlm-open-cli.git && cd nlm-open-cli
 cargo build --release
 ```
+
+亦可直接從 [GitHub Releases](https://github.com/Newsleopard/nlm-open-cli/releases) 下載預編譯執行檔。
 
 ### 1.2 初始設定
 
@@ -66,12 +68,14 @@ nlm config profile delete staging
 
 | 變數 | 說明 | 對應 flag |
 |------|------|---------|
-| `NL_EDM_API_KEY` | EDM API Key | — |
-| `NL_SN_API_KEY` | Surenotify API Key | — |
+| `NL_EDM_API_KEY` | EDM API Key（用於 `nlm edm` REST 指令） | — |
+| `NL_SN_API_KEY` | Surenotify API Key（用於 `nlm sn` REST 指令） | — |
+| `NL_MCP_ACCESS_TOKEN` | MCP OAuth 2.1 Bearer Access Token（用於 `nlm mcp` 與 MCP 智慧分析子指令） | `--mcp-access-token` |
+| `NL_MCP_URL` | MCP 伺服器基底 URL（預設 `https://mcp.newsleopard.com`） | — |
 | `NL_PROFILE` | 使用的 Profile 名稱 | `--profile` |
 | `NL_FORMAT` | 預設輸出格式 | `--format` |
 
-**優先順序：** 環境變數 > CLI flag > Profile 設定 > `[default]` 設定
+**優先順序：** CLI flag（`--mcp-access-token`）> 環境變數 > Profile 設定 > `[default]` 設定
 
 ---
 
@@ -82,6 +86,7 @@ nlm config profile delete staging
 ```
 --format <json|table|yaml|csv>   輸出格式（預設: json）
 --profile <NAME>                 設定檔 Profile（預設: default）
+--mcp-access-token <TOKEN>       MCP OAuth 2.1 Bearer Access Token
 --dry-run                        預覽 HTTP 請求而不執行
 -v, --verbose                    顯示請求詳情（-v 摘要, -vv 完整）
 -q, --quiet                      只輸出錯誤

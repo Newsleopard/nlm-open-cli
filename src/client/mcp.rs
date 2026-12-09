@@ -54,20 +54,61 @@ pub struct ToolInfo {
 /// MCP client that wraps the shared `ApiClient` and adds MCP protocol handling.
 pub struct McpClient<'a> {
     client: &'a ApiClient,
-    api_key: String,
+    access_token: Option<String>,
     base_url: String,
     session_id: Option<String>,
     next_id: AtomicU64,
 }
 
+/// Normalizes an OAuth 2.1 Bearer access token by trimming whitespace and
+/// stripping any leading `Bearer ` prefix. Returns `None` if empty.
+pub fn normalize_bearer_token(token: &str) -> Option<String> {
+    let trimmed = token.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let stripped = if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("bearer ") {
+        trimmed[7..].trim()
+    } else {
+        trimmed
+    };
+    if stripped.is_empty() {
+        None
+    } else {
+        Some(stripped.to_string())
+    }
+}
+
+/// Returns `true` when `url` targets the public `mcp.newsleopard.com` host.
+///
+/// `https://mcp.newsleopard.com/mcp` and `/sse` require OAuth 2.1 Bearer tokens
+/// and reject `x-api-key` with HTTP 401.
+pub fn is_newsleopard_mcp_url(url: &str) -> bool {
+    if let Ok(parsed) = reqwest::Url::parse(url) {
+        if let Some(host) = parsed.host_str() {
+            return host.eq_ignore_ascii_case("mcp.newsleopard.com");
+        }
+    }
+    url.to_ascii_lowercase().contains("mcp.newsleopard.com")
+}
+
 impl<'a> McpClient<'a> {
-    /// Creates a new `McpClient`.
-    pub fn new(client: &'a ApiClient, api_key: &str, base_url: &str) -> Self {
-        // Strip trailing slash for consistent URL building.
-        let base_url = base_url.trim_end_matches('/').to_string();
+    /// Creates a new `McpClient` authenticated with an OAuth 2.1 Bearer access token.
+    pub fn new(client: &'a ApiClient, access_token: &str, base_url: &str) -> Self {
+        Self::with_optional_token(client, Some(access_token), base_url)
+    }
+
+    /// Creates a new `McpClient` with an optional OAuth 2.1 Bearer access token.
+    pub fn with_optional_token(
+        client: &'a ApiClient,
+        access_token: Option<&str>,
+        base_url: &str,
+    ) -> Self {
+        let trimmed = base_url.trim_end_matches('/');
+        let base_url = trimmed.strip_suffix("/mcp").unwrap_or(trimmed).to_string();
         Self {
             client,
-            api_key: api_key.to_string(),
+            access_token: access_token.and_then(normalize_bearer_token),
             base_url,
             session_id: None,
             next_id: AtomicU64::new(1),
@@ -84,11 +125,26 @@ impl<'a> McpClient<'a> {
         format!("{}/mcp", self.base_url)
     }
 
+    fn ensure_auth(&self) -> Result<(), NlError> {
+        if self.access_token.is_none() && is_newsleopard_mcp_url(&self.base_url) {
+            return Err(NlError::Auth(
+                "MCP endpoint https://mcp.newsleopard.com/mcp requires an OAuth 2.1 Bearer access \
+                 token (x-api-key is rejected with HTTP 401). Set NL_MCP_ACCESS_TOKEN, pass \
+                 --mcp-access-token, or run `nlm config set mcp_access_token <token>`; whereas \
+                 `nlm edm ...` REST commands authenticate with NL_EDM_API_KEY."
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Performs the MCP initialize handshake to negotiate protocol version
     /// and obtain a session ID.
     ///
     /// Called lazily on the first tool invocation.
     pub async fn initialize(&mut self) -> Result<(), NlError> {
+        self.ensure_auth()?;
+
         if self.session_id.is_some() {
             return Ok(());
         }
@@ -97,10 +153,10 @@ impl<'a> McpClient<'a> {
         self.client.log_request("POST", &url);
 
         // Check dry-run.
-        if let Some(err) = self.client.check_dry_run(
+        if let Some(err) = self.client.check_mcp_dry_run(
             "POST",
             &url,
-            &self.api_key,
+            self.access_token.as_deref(),
             Some(&serde_json::json!({
                 "jsonrpc": "2.0",
                 "method": "initialize",
@@ -150,8 +206,10 @@ impl<'a> McpClient<'a> {
             .client
             .http
             .post(self.mcp_url())
-            .header("x-api-key", &self.api_key)
             .header("content-type", "application/json");
+        if let Some(ref token) = self.access_token {
+            req = req.header("authorization", format!("Bearer {token}"));
+        }
         if let Some(ref sid) = self.session_id {
             req = req.header("mcp-session-id", sid);
         }
@@ -237,6 +295,8 @@ impl<'a> McpClient<'a> {
 
     /// Sends a JSON-RPC call with retry logic for transient errors.
     async fn rpc_call(&self, method: &str, params: Option<Value>) -> Result<Value, NlError> {
+        self.ensure_auth()?;
+
         let url = self.mcp_url();
         self.client.log_request("POST", &url);
 
@@ -249,10 +309,12 @@ impl<'a> McpClient<'a> {
         let body_value = serde_json::to_value(&request_body)?;
 
         // Check dry-run.
-        if let Some(err) = self
-            .client
-            .check_dry_run("POST", &url, &self.api_key, Some(&body_value))
-        {
+        if let Some(err) = self.client.check_mcp_dry_run(
+            "POST",
+            &url,
+            self.access_token.as_deref(),
+            Some(&body_value),
+        ) {
             return Err(err);
         }
 
@@ -279,22 +341,23 @@ impl<'a> McpClient<'a> {
     /// Low-level: sends a JSON-RPC request with retry.
     async fn send_raw(&self, request: &JsonRpcRequest) -> Result<JsonRpcResponse, NlError> {
         let url = self.mcp_url();
-        let api_key = self.api_key.clone();
+        let access_token = self.access_token.clone();
         let session_id = self.session_id.clone();
         let body = serde_json::to_string(request)?;
         let http = self.client.http.clone();
 
         with_mcp_retry(|| {
             let url = url.clone();
-            let api_key = api_key.clone();
+            let access_token = access_token.clone();
             let session_id = session_id.clone();
             let body = body.clone();
             let http = http.clone();
             async move {
-                let mut req = http
-                    .post(&url)
-                    .header("x-api-key", &api_key)
-                    .header("content-type", "application/json");
+                let mut req = http.post(&url).header("content-type", "application/json");
+
+                if let Some(ref token) = access_token {
+                    req = req.header("authorization", format!("Bearer {token}"));
+                }
 
                 if let Some(ref sid) = session_id {
                     req = req.header("mcp-session-id", sid);
@@ -313,7 +376,10 @@ impl<'a> McpClient<'a> {
                     401 | 403 => {
                         let text = response.text().await.unwrap_or_default();
                         Err(NlError::Auth(format!(
-                            "MCP authentication failed (HTTP {status}): {text}"
+                            "MCP authentication failed (HTTP {status}): {text}. \
+                             Ensure NL_MCP_ACCESS_TOKEN / --mcp-access-token is a valid OAuth 2.1 \
+                             Bearer access token (https://mcp.newsleopard.com/mcp rejects x-api-key; \
+                             `nlm edm ...` REST commands use NL_EDM_API_KEY)."
                         )))
                     }
                     429 => Err(NlError::RateLimit("MCP rate limit exceeded".to_string())),
@@ -461,15 +527,62 @@ mod tests {
     #[test]
     fn test_mcp_client_url_trailing_slash() {
         let client = ApiClient::new(false, 0);
-        let mcp = McpClient::new(&client, "key", "https://mcp.example.com/");
+        let mcp = McpClient::new(&client, "token", "https://mcp.example.com/");
         assert_eq!(mcp.mcp_url(), "https://mcp.example.com/mcp");
     }
 
     #[test]
     fn test_mcp_client_url_no_trailing_slash() {
         let client = ApiClient::new(false, 0);
-        let mcp = McpClient::new(&client, "key", "https://mcp.example.com");
+        let mcp = McpClient::new(&client, "token", "https://mcp.example.com");
         assert_eq!(mcp.mcp_url(), "https://mcp.example.com/mcp");
+    }
+
+    #[test]
+    fn test_mcp_client_url_already_has_mcp_suffix() {
+        let client = ApiClient::new(false, 0);
+        let mcp = McpClient::new(&client, "token", "https://mcp.newsleopard.com/mcp");
+        assert_eq!(mcp.mcp_url(), "https://mcp.newsleopard.com/mcp");
+    }
+
+    #[test]
+    fn test_normalize_bearer_token() {
+        assert_eq!(normalize_bearer_token("eyJabc"), Some("eyJabc".to_string()));
+        assert_eq!(
+            normalize_bearer_token("Bearer eyJabc"),
+            Some("eyJabc".to_string())
+        );
+        assert_eq!(
+            normalize_bearer_token("  bearer   eyJabc  "),
+            Some("eyJabc".to_string())
+        );
+        assert_eq!(normalize_bearer_token(""), None);
+        assert_eq!(normalize_bearer_token("   "), None);
+        assert_eq!(normalize_bearer_token("Bearer "), None);
+    }
+
+    #[test]
+    fn test_is_newsleopard_mcp_url() {
+        assert!(is_newsleopard_mcp_url("https://mcp.newsleopard.com"));
+        assert!(is_newsleopard_mcp_url("https://mcp.Newsleopard.com/mcp"));
+        assert!(!is_newsleopard_mcp_url("http://127.0.0.1:8787"));
+        assert!(!is_newsleopard_mcp_url(
+            "https://example.com/?redirect=mcp.newsleopard.com"
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_missing_token_on_newsleopard_mcp_fails_with_clear_auth_error() {
+        let client = ApiClient::new(true, 0);
+        let mut mcp = McpClient::with_optional_token(&client, None, "https://mcp.newsleopard.com");
+        let err = mcp.initialize().await.unwrap_err();
+        assert_eq!(err.exit_code(), 3);
+        assert_eq!(err.error_type(), "auth");
+        let msg = err.to_string();
+        assert!(msg.contains("MCP endpoint https://mcp.newsleopard.com/mcp requires"));
+        assert!(msg.contains("OAuth 2.1 Bearer access token"));
+        assert!(msg.contains("NL_MCP_ACCESS_TOKEN"));
+        assert!(msg.contains("NL_EDM_API_KEY"));
     }
 
     #[test]
@@ -480,7 +593,7 @@ mod tests {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "sn": {"type": "string"}
+                    "campaign_sn": {"type": "string"}
                 }
             }
         });
@@ -502,11 +615,11 @@ mod tests {
     #[test]
     fn test_dry_run_check() {
         let client = ApiClient::new(true, 0);
-        let mcp = McpClient::new(&client, "test-key", "https://mcp.example.com");
-        let dry_run = client.check_dry_run(
+        let mcp = McpClient::new(&client, "test-token-xy", "https://mcp.example.com");
+        let dry_run = client.check_mcp_dry_run(
             "POST",
             &mcp.mcp_url(),
-            "test-key",
+            Some("test-token-xy"),
             Some(&serde_json::json!({"method": "tools/call"})),
         );
         assert!(dry_run.is_some());
@@ -514,6 +627,8 @@ mod tests {
             NlError::DryRun(info) => {
                 assert_eq!(info.method, "POST");
                 assert!(info.url.contains("/mcp"));
+                assert_eq!(info.headers["authorization"], "Bearer ****...xy");
+                assert!(!info.headers.contains_key("x-api-key"));
             }
             _ => panic!("Expected DryRun"),
         }

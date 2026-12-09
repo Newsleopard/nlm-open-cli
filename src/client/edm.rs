@@ -888,6 +888,7 @@ mod tests {
         let api_client = ApiClient::new(true, 0);
         let edm = EdmClient::new(&api_client, "test-key");
         let request = AutomationTriggerRequest {
+            workflow: "AUTO001".into(),
             event: "order_complete".into(),
             recipients: vec![],
         };
@@ -898,6 +899,7 @@ mod tests {
                 assert_eq!(info.method, "POST");
                 assert!(info.url.ends_with("/v1/automation/event"));
                 let body = info.body.unwrap();
+                assert_eq!(body["workflow"], "AUTO001");
                 assert_eq!(body["event"], "order_complete");
             }
             _ => panic!("Expected DryRun error"),

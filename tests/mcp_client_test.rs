@@ -11,7 +11,8 @@ use nlm_cli::client::mcp::McpClient;
 use nlm_cli::client::ApiClient;
 use nlm_cli::error::NlError;
 
-const TEST_API_KEY: &str = "test-mcp-key-abc123";
+const TEST_ACCESS_TOKEN: &str = "test-mcp-oauth-token-abc123";
+const TEST_BEARER_HEADER: &str = "Bearer test-mcp-oauth-token-abc123";
 
 /// Shared test setup: start a mock server and create a non-dry-run ApiClient.
 async fn setup() -> (MockServer, ApiClient) {
@@ -24,7 +25,7 @@ async fn setup() -> (MockServer, ApiClient) {
 async fn mount_init(server: &MockServer) {
     Mock::given(method("POST"))
         .and(path("/mcp"))
-        .and(header("x-api-key", TEST_API_KEY))
+        .and(header("authorization", TEST_BEARER_HEADER))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -52,7 +53,7 @@ async fn test_mcp_initialize_handshake() {
     let (server, api_client) = setup().await;
     mount_init(&server).await;
 
-    let mut mcp = McpClient::new(&api_client, TEST_API_KEY, &server.uri());
+    let mut mcp = McpClient::new(&api_client, TEST_ACCESS_TOKEN, &server.uri());
     let result = mcp.initialize().await;
 
     assert!(result.is_ok(), "MCP initialize should succeed");
@@ -64,12 +65,12 @@ async fn test_mcp_initialize_auth_failure() {
 
     Mock::given(method("POST"))
         .and(path("/mcp"))
-        .respond_with(ResponseTemplate::new(403).set_body_string("Invalid API key"))
+        .respond_with(ResponseTemplate::new(403).set_body_string("Invalid Bearer token"))
         .expect(1)
         .mount(&server)
         .await;
 
-    let mut mcp = McpClient::new(&api_client, TEST_API_KEY, &server.uri());
+    let mut mcp = McpClient::new(&api_client, TEST_ACCESS_TOKEN, &server.uri());
     let result = mcp.initialize().await;
 
     assert!(result.is_err());
@@ -78,6 +79,24 @@ async fn test_mcp_initialize_auth_failure() {
             assert!(msg.contains("403"), "Should mention HTTP 403");
         }
         other => panic!("Expected Auth error, got: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn test_mcp_missing_token_against_public_endpoint_fails_before_request() {
+    let api_client = ApiClient::new(true, 0);
+    let mut mcp = McpClient::with_optional_token(&api_client, None, "https://mcp.newsleopard.com");
+    let err = mcp.list_tools().await.unwrap_err();
+
+    assert_eq!(err.exit_code(), 3);
+    match err {
+        NlError::Auth(msg) => {
+            assert!(msg.contains("MCP endpoint https://mcp.newsleopard.com/mcp requires"));
+            assert!(msg.contains("OAuth 2.1 Bearer access token"));
+            assert!(msg.contains("NL_MCP_ACCESS_TOKEN"));
+            assert!(msg.contains("NL_EDM_API_KEY"));
+        }
+        other => panic!("Expected client-side Auth error before dry-run/network, got: {other:?}"),
     }
 }
 
@@ -95,7 +114,7 @@ async fn test_mcp_list_tools() {
     // The init mock (matches first call).
     Mock::given(method("POST"))
         .and(path("/mcp"))
-        .and(header("x-api-key", TEST_API_KEY))
+        .and(header("authorization", TEST_BEARER_HEADER))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -113,6 +132,7 @@ async fn test_mcp_list_tools() {
     // The list_tools response (matches subsequent calls).
     Mock::given(method("POST"))
         .and(path("/mcp"))
+        .and(header("authorization", TEST_BEARER_HEADER))
         .and(header("mcp-session-id", "sess-1"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0",
@@ -125,9 +145,9 @@ async fn test_mcp_list_tools() {
                         "inputSchema": {
                             "type": "object",
                             "properties": {
-                                "sn": {"type": "string"}
+                                "campaign_sn": {"type": "string"}
                             },
-                            "required": ["sn"]
+                            "required": ["campaign_sn"]
                         }
                     },
                     {
@@ -141,7 +161,7 @@ async fn test_mcp_list_tools() {
         .mount(&server)
         .await;
 
-    let mut mcp = McpClient::new(&api_client, TEST_API_KEY, &server.uri());
+    let mut mcp = McpClient::new(&api_client, TEST_ACCESS_TOKEN, &server.uri());
     let tools = mcp.list_tools().await.expect("list_tools should succeed");
 
     assert_eq!(tools.len(), 2);
@@ -163,7 +183,7 @@ async fn test_mcp_call_tool_success() {
     // Init mock.
     Mock::given(method("POST"))
         .and(path("/mcp"))
-        .and(header("x-api-key", TEST_API_KEY))
+        .and(header("authorization", TEST_BEARER_HEADER))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -181,6 +201,7 @@ async fn test_mcp_call_tool_success() {
     // Tool call response.
     Mock::given(method("POST"))
         .and(path("/mcp"))
+        .and(header("authorization", TEST_BEARER_HEADER))
         .and(header("mcp-session-id", "sess-2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0",
@@ -198,9 +219,9 @@ async fn test_mcp_call_tool_success() {
         .mount(&server)
         .await;
 
-    let mut mcp = McpClient::new(&api_client, TEST_API_KEY, &server.uri());
+    let mut mcp = McpClient::new(&api_client, TEST_ACCESS_TOKEN, &server.uri());
     let result = mcp
-        .call_tool("analyze_campaign", json!({"sn": "CAMP-001"}))
+        .call_tool("analyze_campaign", json!({"campaign_sn": "CAMP-001"}))
         .await
         .expect("call_tool should succeed");
 
@@ -216,7 +237,7 @@ async fn test_mcp_call_tool_is_error() {
     // Init mock.
     Mock::given(method("POST"))
         .and(path("/mcp"))
-        .and(header("x-api-key", TEST_API_KEY))
+        .and(header("authorization", TEST_BEARER_HEADER))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -234,6 +255,7 @@ async fn test_mcp_call_tool_is_error() {
     // Tool call returns isError: true.
     Mock::given(method("POST"))
         .and(path("/mcp"))
+        .and(header("authorization", TEST_BEARER_HEADER))
         .and(header("mcp-session-id", "sess-3"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0",
@@ -252,9 +274,9 @@ async fn test_mcp_call_tool_is_error() {
         .mount(&server)
         .await;
 
-    let mut mcp = McpClient::new(&api_client, TEST_API_KEY, &server.uri());
+    let mut mcp = McpClient::new(&api_client, TEST_ACCESS_TOKEN, &server.uri());
     let result = mcp
-        .call_tool("analyze_campaign", json!({"sn": "CAMP-999"}))
+        .call_tool("analyze_campaign", json!({"campaign_sn": "CAMP-999"}))
         .await;
 
     assert!(result.is_err());
@@ -278,7 +300,7 @@ async fn test_mcp_jsonrpc_error() {
     // Init mock.
     Mock::given(method("POST"))
         .and(path("/mcp"))
-        .and(header("x-api-key", TEST_API_KEY))
+        .and(header("authorization", TEST_BEARER_HEADER))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -296,6 +318,7 @@ async fn test_mcp_jsonrpc_error() {
     // JSON-RPC error response.
     Mock::given(method("POST"))
         .and(path("/mcp"))
+        .and(header("authorization", TEST_BEARER_HEADER))
         .and(header("mcp-session-id", "sess-4"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0",
@@ -309,7 +332,7 @@ async fn test_mcp_jsonrpc_error() {
         .mount(&server)
         .await;
 
-    let mut mcp = McpClient::new(&api_client, TEST_API_KEY, &server.uri());
+    let mut mcp = McpClient::new(&api_client, TEST_ACCESS_TOKEN, &server.uri());
     let result = mcp.call_tool("nonexistent_tool", json!({})).await;
 
     assert!(result.is_err());
@@ -329,9 +352,13 @@ async fn test_mcp_jsonrpc_error() {
 async fn test_mcp_dry_run() {
     let api_client = ApiClient::new(true, 0); // dry-run mode
 
-    let mut mcp = McpClient::new(&api_client, TEST_API_KEY, "https://mcp.newsleopard.com");
+    let mut mcp = McpClient::new(
+        &api_client,
+        TEST_ACCESS_TOKEN,
+        "https://mcp.newsleopard.com",
+    );
     let result = mcp
-        .call_tool("analyze_campaign", json!({"sn": "CAMP-001"}))
+        .call_tool("analyze_campaign", json!({"campaign_sn": "CAMP-001"}))
         .await;
 
     // Should get DryRun error (from initialize).
@@ -340,9 +367,9 @@ async fn test_mcp_dry_run() {
         NlError::DryRun(info) => {
             assert_eq!(info.method, "POST");
             assert!(info.url.contains("/mcp"));
-            assert!(info.headers.contains_key("x-api-key"));
-            // API key should be masked.
-            assert!(info.headers["x-api-key"].starts_with("****"));
+            assert!(info.headers.contains_key("authorization"));
+            assert!(!info.headers.contains_key("x-api-key"));
+            assert!(info.headers["authorization"].starts_with("Bearer ****"));
         }
         other => panic!("Expected DryRun error, got: {other:?}"),
     }
@@ -357,7 +384,7 @@ async fn test_mcp_call_tool_non_json_text() {
     // Init mock.
     Mock::given(method("POST"))
         .and(path("/mcp"))
-        .and(header("x-api-key", TEST_API_KEY))
+        .and(header("authorization", TEST_BEARER_HEADER))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -375,6 +402,7 @@ async fn test_mcp_call_tool_non_json_text() {
     // Tool returns plain text (not JSON) in content.
     Mock::given(method("POST"))
         .and(path("/mcp"))
+        .and(header("authorization", TEST_BEARER_HEADER))
         .and(header("mcp-session-id", "sess-5"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0",
@@ -392,9 +420,9 @@ async fn test_mcp_call_tool_non_json_text() {
         .mount(&server)
         .await;
 
-    let mut mcp = McpClient::new(&api_client, TEST_API_KEY, &server.uri());
+    let mut mcp = McpClient::new(&api_client, TEST_ACCESS_TOKEN, &server.uri());
     let result = mcp
-        .call_tool("analyze_campaign", json!({"sn": "CAMP-001"}))
+        .call_tool("analyze_campaign", json!({"campaign_sn": "CAMP-001"}))
         .await
         .expect("call_tool should succeed even with non-JSON text");
 

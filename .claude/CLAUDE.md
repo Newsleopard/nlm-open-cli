@@ -42,7 +42,7 @@ main.rs → cli/ (clap derive) → executor/ → client/ + formatter/ + helpers/
 - **`client/`** — `ApiClient` (shared HTTP + rate limiter + dry-run), `EdmClient` (20 methods), `SurenotifyClient` (14 methods), `McpClient` (JSON-RPC 2.0 tool discovery/invocation via `mcp.rs`), `rate_limiter.rs` (governor token bucket), `retry.rs` (backoff)
 - **`formatter/`** — 4 output formats: JSON (pretty/compact/NDJSON), Table (tabled + auto-flatten), YAML, CSV
 - **`helpers/`** — Orchestration workflows: `campaign_send`, `import_wait`, `report_export`, `domain_setup`
-- **`config/`** — TOML config at `~/.config/nl/config.toml`, multi-profile, env var overrides (`NL_EDM_API_KEY`, `NL_SN_API_KEY`, `NL_FORMAT`, `NL_MCP_URL`)
+- **`config/`** — TOML config at `~/.config/nl/config.toml`, multi-profile, env var overrides (`NL_EDM_API_KEY`, `NL_SN_API_KEY`, `NL_MCP_ACCESS_TOKEN`, `NL_FORMAT`, `NL_MCP_URL`)
 - **`types/`** — `edm.rs` and `surenotify.rs` request/response structs with serde rename attributes
 - **`error.rs`** — `NlError` enum with 6 exit codes (0-5), JSON stderr output
 - **`skills_generator/`** — `nlm generate-skills` command: writes 35 AI agent skill files (`skills/{name}/SKILL.md`) with openclaw-compatible YAML frontmatter. Content modules: `shared`, `edm`, `sn`, `helpers`, `mcp_config`, `recipes`, `personas`, `index`

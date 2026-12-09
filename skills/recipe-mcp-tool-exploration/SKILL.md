@@ -18,7 +18,8 @@ inspect tool schemas, and invoke a tool with parameters.
 
 ## Prerequisites
 
-- MCP server base URL configured (`nlm config set mcp_url "https://..."`; `nlm` uses the `/mcp` endpoint)
+- OAuth 2.1 Bearer access token configured (`export NL_MCP_ACCESS_TOKEN="..."` or `nlm config set mcp_access_token "..."`)
+- Optional MCP server base URL override (`nlm config set mcp_url "https://..."`; default `https://mcp.newsleopard.com`, `nlm` uses `/mcp`)
 - The MCP server must be running and accessible
 
 ---

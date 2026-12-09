@@ -57,13 +57,9 @@ NOTE: Report export is rate-limited to 1 request per 10 seconds.")]
     },
 
     // ── MCP-backed commands ─────────────────────────────
-    /// Recent campaigns performance summary (via MCP)
-    #[command(after_long_help = "EXAMPLE:\n  nlm edm report summary --days 7")]
-    Summary {
-        /// Number of days to look back (default: 30)
-        #[arg(long, default_value = "30")]
-        days: u32,
-    },
+    /// Performance summary of the 10 most recent completed campaigns (via MCP)
+    #[command(after_long_help = "EXAMPLE:\n  nlm edm report summary")]
+    Summary,
 
     /// Per-link click breakdown for a campaign (via MCP)
     #[command(after_long_help = "EXAMPLE:\n  nlm edm report clicks --sn CAM12345")]

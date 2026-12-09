@@ -40,23 +40,27 @@ The MCP client uses the **JSON-RPC 2.0** protocol to communicate with the server
 
 ## Prerequisites
 
-The MCP server base URL must be configured before using these commands:
+Public `https://mcp.newsleopard.com/mcp` and `/sse` require an OAuth 2.1 Bearer access token
+(`Authorization: Bearer <token>`) and reject `x-api-key` with HTTP 401. Configure your token first:
 
 ```bash
-# Set via config
-nlm config set mcp_url "https://mcp.newsleopard.com"
+# Set via environment variable
+export NL_MCP_ACCESS_TOKEN="your-oauth-access-token"
 
-# Or via environment variable
+# Or persist in config (~/.config/nl/config.toml)
+nlm config set mcp_access_token "your-oauth-access-token"
+
+# Optional: override MCP server base URL (default: https://mcp.newsleopard.com)
 export NL_MCP_URL="https://mcp.newsleopard.com"
 ```
 
-The default base URL is `https://mcp.newsleopard.com` if not explicitly configured. `nlm`
-uses the JSON-RPC endpoint at `https://mcp.newsleopard.com/mcp`.
+You can also pass `--mcp-access-token <token>` on individual commands. Direct `nlm edm ...` REST
+commands continue to use `NL_EDM_API_KEY`.
 
 Published MCP endpoints:
 
 - `https://mcp.newsleopard.com/mcp` — JSON-RPC endpoint used by `nlm mcp`
-- `https://mcp.newsleopard.com/sse` — SSE endpoint for compatible MCP clients
+- `https://mcp.newsleopard.com/sse` — POST-only SSE response path for compatible MCP clients
 
 ---
 
@@ -83,25 +87,21 @@ nlm mcp tools | jq '.[].name'
 [
   {
     "name": "analyze_campaign",
-    "description": "AI-powered analysis of campaign performance with actionable recommendations",
-    "parameters": {
+    "description": "Analyze email campaign performance in-depth and provide optimization recommendations.",
+    "inputSchema": {
       "type": "object",
       "properties": {
-        "campaign_id": { "type": "integer", "description": "Campaign ID to analyze" },
-        "depth": { "type": "string", "enum": ["summary", "detailed"], "default": "summary" }
+        "campaign_sn": { "type": "string", "description": "Campaign ID (from get_campaigns)" }
       },
-      "required": ["campaign_id"]
+      "required": ["campaign_sn"]
     }
   },
   {
-    "name": "suggest_send_time",
-    "description": "Recommend optimal send time based on audience engagement patterns",
-    "parameters": {
+    "name": "get_best_send_time",
+    "description": "Get recommended best send time based on account's historical email open data.",
+    "inputSchema": {
       "type": "object",
-      "properties": {
-        "list_id": { "type": "integer", "description": "Mailing list ID" }
-      },
-      "required": ["list_id"]
+      "properties": {}
     }
   }
 ]
@@ -109,20 +109,20 @@ nlm mcp tools | jq '.[].name'
 
 ### `nlm mcp call TOOL_NAME --json '{"key":"val"}'` — Invoke a Tool
 
-Invoke any MCP tool by name, passing parameters as a JSON object.
+Invoke any MCP tool by name, passing parameters as a JSON object (via positional argument, `--json`, or `--arg key=value`).
 
 ```bash
 # Analyze a campaign
-nlm mcp call analyze_campaign --json '{"campaign_id": 12345}'
+nlm mcp call analyze_campaign --json '{"campaign_sn": "CAM12345"}'
 
-# Get detailed analysis
-nlm mcp call analyze_campaign --json '{"campaign_id": 12345, "depth": "detailed"}'
+# Call with key=value pairs
+nlm mcp call analyze_campaign --arg campaign_sn=CAM12345
 
-# Suggest optimal send time for a mailing list
-nlm mcp call suggest_send_time --json '{"list_id": 678}'
+# Recommend optimal send time
+nlm mcp call get_best_send_time
 
 # Dry-run to preview the JSON-RPC request without sending
-nlm mcp call analyze_campaign --json '{"campaign_id": 12345}' --dry-run
+nlm mcp call analyze_campaign --json '{"campaign_sn": "CAM12345"}' --dry-run
 ```
 
 ---
@@ -139,7 +139,7 @@ nlm mcp tools --format table
 nlm mcp tools | jq '.[] | select(.name == "analyze_campaign")'
 
 # Step 3: Call the tool with the required parameters
-nlm mcp call analyze_campaign --json '{"campaign_id": 12345}'
+nlm mcp call analyze_campaign --json '{"campaign_sn": "CAM12345"}'
 ```
 
 ---
@@ -150,13 +150,13 @@ MCP tool results respect the global `--format` flag:
 
 ```bash
 # Pretty JSON (default)
-nlm mcp call analyze_campaign --json '{"campaign_id": 12345}'
+nlm mcp call analyze_campaign --json '{"campaign_sn": "CAM12345"}'
 
 # Table view
-nlm mcp call analyze_campaign --json '{"campaign_id": 12345}' --format table
+nlm mcp call analyze_campaign --json '{"campaign_sn": "CAM12345"}' --format table
 
 # YAML
-nlm mcp call analyze_campaign --json '{"campaign_id": 12345}' --format yaml
+nlm mcp call analyze_campaign --json '{"campaign_sn": "CAM12345"}' --format yaml
 ```
 
 ---
@@ -220,7 +220,7 @@ nlm config init
 
 Set a configuration key. Without `--profile`, writes to the `[default]` section.
 
-**Available keys:** `edm_api_key`, `sn_api_key`, `default_format`, `mcp_url`
+**Available keys:** `edm_api_key`, `sn_api_key`, `default_format`, `mcp_url`, `mcp_access_token`
 
 ```bash
 # Set EDM API key in default profile
@@ -232,7 +232,8 @@ nlm config set sn_api_key "your-sn-key" --profile staging
 # Set default output format
 nlm config set default_format table
 
-# Set MCP server base URL (`nlm` uses the `/mcp` endpoint)
+# Set MCP OAuth 2.1 Bearer access token and base URL
+nlm config set mcp_access_token "your-oauth-access-token"
 nlm config set mcp_url "https://mcp.newsleopard.com"
 ```
 
@@ -356,8 +357,9 @@ Environment variables take the highest precedence and override both config file 
 
 | Variable | Config Key | Description |
 |----------|------------|-------------|
-| `NL_EDM_API_KEY` | `edm_api_key` | EDM API key |
-| `NL_SN_API_KEY` | `sn_api_key` | Surenotify API key |
+| `NL_EDM_API_KEY` | `edm_api_key` | EDM API key (`nlm edm` REST commands) |
+| `NL_SN_API_KEY` | `sn_api_key` | Surenotify API key (`nlm sn` REST commands) |
+| `NL_MCP_ACCESS_TOKEN` | `mcp_access_token` | OAuth 2.1 Bearer access token for MCP commands |
 | `NL_FORMAT` | `default_format` | Output format |
 | `NL_PROFILE` | (profile selector) | Active profile name |
 | `NL_MCP_URL` | `mcp_url` | MCP server base URL (`nlm` uses the `/mcp` endpoint) |

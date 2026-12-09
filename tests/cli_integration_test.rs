@@ -19,10 +19,19 @@ use predicates::prelude::*;
 
 /// Construct a `Command` for the `nlm` binary from the cargo build.
 fn nl() -> Command {
+    let isolated_home = std::env::temp_dir().join("nlm-cli-integration-test-empty-home");
+    let _ = std::fs::create_dir_all(&isolated_home);
+
     let mut cmd = Command::cargo_bin("nlm").unwrap();
-    // Ensure no stale config or env vars leak into the test environment.
+    // Isolate from any real user config file (macOS HOME/Library/Application Support,
+    // Linux XDG_CONFIG_HOME / HOME/.config, Windows APPDATA) and env vars.
+    cmd.env("HOME", &isolated_home);
+    cmd.env("XDG_CONFIG_HOME", &isolated_home);
+    cmd.env("APPDATA", &isolated_home);
     cmd.env_remove("NL_EDM_API_KEY");
     cmd.env_remove("NL_SN_API_KEY");
+    cmd.env_remove("NL_MCP_ACCESS_TOKEN");
+    cmd.env_remove("NL_MCP_URL");
     cmd.env_remove("NL_FORMAT");
     cmd.env_remove("NL_PROFILE");
     cmd.env_remove("RUST_LOG");
@@ -788,4 +797,210 @@ fn help_sn_email_send_has_examples() {
         .assert()
         .success()
         .stdout(predicate::str::contains("EXAMPLES:"));
+}
+
+#[test]
+fn mcp_tools_without_bearer_token_fails_even_when_edm_api_key_set() {
+    nl().args(["mcp", "tools", "--dry-run"])
+        .env("NL_EDM_API_KEY", "edm-key-should-not-be-sent-to-mcp")
+        .assert()
+        .code(3)
+        .stderr(
+            predicate::str::contains("MCP server https://mcp.newsleopard.com/mcp requires")
+                .and(predicate::str::contains("OAuth 2.1 Bearer access token"))
+                .and(predicate::str::contains("NL_MCP_ACCESS_TOKEN"))
+                .and(predicate::str::contains("NL_EDM_API_KEY")),
+        );
+}
+
+#[test]
+fn edm_mcp_smart_command_without_bearer_token_points_to_rest_alternative() {
+    nl().args(["edm", "campaign", "analyze", "--sn", "CAM123"])
+        .env("NL_EDM_API_KEY", "edm-key-only")
+        .assert()
+        .code(3)
+        .stderr(
+            predicate::str::contains("NL_MCP_ACCESS_TOKEN")
+                .and(predicate::str::contains("nlm edm report metrics")),
+        );
+}
+
+#[test]
+fn mcp_dry_run_uses_masked_bearer_token_without_edm_api_key() {
+    nl().args([
+        "mcp",
+        "call",
+        "analyze_campaign",
+        "--json",
+        "{\"campaign_sn\":\"CAM123\"}",
+        "--dry-run",
+    ])
+    .env("NL_MCP_ACCESS_TOKEN", "oauth-secret-token-78")
+    .assert()
+    .success()
+    .stderr(
+        predicate::str::contains("Bearer ****...78")
+            .and(predicate::str::contains("x-api-key").not()),
+    );
+}
+
+#[test]
+fn mcp_cli_flag_overrides_env_access_token() {
+    nl().args([
+        "--mcp-access-token",
+        "cli-override-token-99",
+        "mcp",
+        "tools",
+        "--dry-run",
+    ])
+    .env("NL_MCP_ACCESS_TOKEN", "env-token-00")
+    .assert()
+    .success()
+    .stderr(predicate::str::contains("Bearer ****...99"));
+}
+
+#[test]
+fn dry_run_automation_trigger_includes_workflow_in_body() {
+    nl().args([
+        "edm",
+        "automation",
+        "trigger",
+        "--workflow",
+        "AUTO-WF-001",
+        "--event",
+        "TRIGGER",
+        "--recipients",
+        "user@example.com",
+        "--dry-run",
+    ])
+    .env("NL_EDM_API_KEY", "test-key-abc")
+    .assert()
+    .success()
+    .stderr(
+        predicate::str::contains("/v1/automation/event")
+            .and(predicate::str::contains("\"workflow\": \"AUTO-WF-001\""))
+            .and(predicate::str::contains("\"event\": \"TRIGGER\"")),
+    );
+}
+
+#[tokio::test]
+async fn edm_mcp_smart_commands_send_exact_server_schema_keys() {
+    use serde_json::{json, Value};
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .and(header("authorization", "Bearer test-oauth-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "newsleopard-mcp", "version": "1.0.0"},
+                "sessionId": "sess-e2e",
+                "content": [{"type": "text", "text": "{\"ok\":true}"}]
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let run_subcmd = |args: &[&str]| {
+        nl().args(args)
+            .env("NL_MCP_URL", server.uri())
+            .env("NL_MCP_ACCESS_TOKEN", "test-oauth-token")
+            .assert()
+            .success();
+    };
+
+    run_subcmd(&[
+        "edm",
+        "contacts",
+        "top-lists",
+        "--limit",
+        "5",
+        "--min-subscribers",
+        "50",
+    ]);
+    run_subcmd(&["edm", "campaign", "analyze", "--sn", "CAM001"]);
+    run_subcmd(&["edm", "campaign", "compare", "--sns", "CAM001", "CAM002"]);
+    run_subcmd(&[
+        "edm",
+        "campaign",
+        "preflight",
+        "--lists",
+        "L1,L2",
+        "--from-address",
+        "news@acme.com",
+    ]);
+    run_subcmd(&[
+        "edm",
+        "campaign",
+        "find",
+        "March",
+        "--status",
+        "DRAFT",
+        "--channel",
+        "MAIL",
+    ]);
+    run_subcmd(&["edm", "campaign", "best-time"]);
+    run_subcmd(&["edm", "report", "summary"]);
+    run_subcmd(&["edm", "report", "clicks", "--sn", "CAM001"]);
+    run_subcmd(&[
+        "edm",
+        "template",
+        "save",
+        "--campaign-sn",
+        "CAM001",
+        "--name",
+        "Saved Tpl",
+    ]);
+
+    let received = server.received_requests().await.unwrap();
+    let mut tool_calls: Vec<(String, Value)> = Vec::new();
+    for req in &received {
+        assert!(
+            !req.headers.contains_key("x-api-key"),
+            "MCP requests must never send x-api-key"
+        );
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        if body["method"] == "tools/call" {
+            tool_calls.push((
+                body["params"]["name"].as_str().unwrap().to_string(),
+                body["params"]["arguments"].clone(),
+            ));
+        }
+    }
+
+    assert_eq!(
+        tool_calls,
+        vec![
+            (
+                "get_top_lists".into(),
+                json!({"limit": 5, "min_subscribers": 50})
+            ),
+            ("analyze_campaign".into(), json!({"campaign_sn": "CAM001"})),
+            (
+                "compare_campaigns".into(),
+                json!({"campaign_sns": ["CAM001", "CAM002"]})
+            ),
+            (
+                "preflight_check_campaign".into(),
+                json!({"selected_lists": ["L1", "L2"], "from_address": "news@acme.com"})
+            ),
+            (
+                "find_campaigns".into(),
+                json!({"status": "DRAFT", "keyword": "March", "channel": "MAIL"})
+            ),
+            ("get_best_send_time".into(), json!({})),
+            ("get_recent_campaigns_summary".into(), json!({})),
+            ("get_click_details".into(), json!({"campaign_sn": "CAM001"})),
+            (
+                "save_template".into(),
+                json!({"campaign_sn": "CAM001", "name": "Saved Tpl"})
+            ),
+        ]
+    );
 }
