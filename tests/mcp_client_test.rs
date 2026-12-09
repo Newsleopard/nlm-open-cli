@@ -403,6 +403,82 @@ async fn test_mcp_rejects_non_https_remote_url_with_bearer_token() {
     assert!(err.to_string().contains("non-HTTPS MCP URL"));
 }
 
+#[tokio::test]
+async fn test_mcp_loopback_http_does_not_follow_redirects_on_rpc_or_notification() {
+    let origin = MockServer::start().await;
+    let redirect_target = MockServer::start().await;
+    let api_client = ApiClient::new(false, 0);
+
+    // 1. RPC redirect attempt on loopback HTTP must NOT be followed to redirect_target.
+    Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .respond_with(
+            ResponseTemplate::new(307)
+                .insert_header("Location", format!("{}/mcp", redirect_target.uri()))
+                .set_body_string("redirect"),
+        )
+        .mount(&origin)
+        .await;
+
+    let mut mcp = McpClient::new(&api_client, TEST_ACCESS_TOKEN, &origin.uri());
+    let _ = mcp.initialize().await;
+    assert!(
+        redirect_target
+            .received_requests()
+            .await
+            .unwrap()
+            .is_empty(),
+        "Loopback HTTP MCP client must never follow redirects on RPC"
+    );
+
+    // 2. Notification redirect attempt after successful initialize must also NOT be followed.
+    let origin_notif = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .and(header("mcp-session-id", "sess-redir"))
+        .respond_with(
+            ResponseTemplate::new(307)
+                .insert_header("Location", format!("{}/mcp", redirect_target.uri())),
+        )
+        .expect(1)
+        .mount(&origin_notif)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Mcp-Session-Id", "sess-redir")
+                .set_body_json(json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "test", "version": "1.0"}
+                    }
+                })),
+        )
+        .expect(1)
+        .mount(&origin_notif)
+        .await;
+
+    let mut mcp_notif = McpClient::new(&api_client, TEST_ACCESS_TOKEN, &origin_notif.uri());
+    mcp_notif
+        .initialize()
+        .await
+        .expect("initialize should succeed while notification redirect is ignored");
+    assert_eq!(origin_notif.received_requests().await.unwrap().len(), 2);
+    assert!(
+        redirect_target
+            .received_requests()
+            .await
+            .unwrap()
+            .is_empty(),
+        "Loopback HTTP MCP client must never follow redirects on notifications/initialized"
+    );
+}
+
 // ─── Content Parsing ─────────────────────────────────────────────────────────
 
 #[tokio::test]

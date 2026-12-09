@@ -949,6 +949,9 @@ async fn edm_mcp_smart_commands_send_exact_server_schema_keys() {
         nl().args(args)
             .env("NL_MCP_URL", server.uri())
             .env("NL_MCP_ACCESS_TOKEN", "test-oauth-token")
+            // Loopback HTTP must connect directly and bypass any configured HTTP/ALL_PROXY.
+            .env("HTTP_PROXY", "http://127.0.0.1:1")
+            .env("ALL_PROXY", "http://127.0.0.1:1")
             .assert()
             .success();
     };

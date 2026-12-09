@@ -54,6 +54,7 @@ pub struct ToolInfo {
 /// MCP client that wraps the shared `ApiClient` and adds MCP protocol handling.
 pub struct McpClient<'a> {
     client: &'a ApiClient,
+    http: reqwest::Client,
     access_token: Option<String>,
     base_url: String,
     session_id: Option<String>,
@@ -82,27 +83,72 @@ pub fn normalize_bearer_token(token: &str) -> Option<String> {
 
 // RFC 6750 §5.3 requires TLS when transmitting Bearer tokens over the network;
 // RFC 8252 §8.3 / MCP Streamable HTTP permit plaintext HTTP only on loopback.
+fn is_loopback_http_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if parsed.scheme() != "http" {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let raw_ip = host.trim_start_matches('[').trim_end_matches(']');
+    raw_ip
+        .parse::<std::net::IpAddr>()
+        .map(|ip| ip.is_loopback())
+        .unwrap_or(false)
+}
+
 fn is_secure_mcp_url(url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url) else {
         return false;
     };
-    let Some(host) = parsed.host_str() else {
+    if parsed.host_str().is_none() {
         return false;
-    };
-    match parsed.scheme() {
-        "https" => true,
-        "http" => {
-            if host.eq_ignore_ascii_case("localhost") {
-                return true;
-            }
-            let raw_ip = host.trim_start_matches('[').trim_end_matches(']');
-            raw_ip
-                .parse::<std::net::IpAddr>()
-                .map(|ip| ip.is_loopback())
-                .unwrap_or(false)
-        }
-        _ => false,
     }
+    parsed.scheme() == "https" || is_loopback_http_url(url)
+}
+
+fn check_bearer_redirect_scheme(next: &reqwest::Url) -> Result<(), &'static str> {
+    if next.scheme() == "https" {
+        Ok(())
+    } else {
+        Err("refusing non-HTTPS redirect when sending OAuth 2.1 Bearer access token")
+    }
+}
+
+fn build_mcp_http_client(mcp_url: &str, has_token: bool) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder()
+        .user_agent(format!("nl-cli/{}", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(30));
+
+    if is_loopback_http_url(mcp_url) {
+        // Loopback HTTP must connect directly without consulting HTTP_PROXY / ALL_PROXY
+        // and must never follow redirects off-host.
+        builder = builder
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none());
+    } else if has_token {
+        // Enforce HTTPS-only transport and block HTTPS-to-HTTP redirect downgrades
+        // across both JSON-RPC requests and initialized notifications.
+        let default_policy = reqwest::redirect::Policy::default();
+        builder = builder
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if let Err(msg) = check_bearer_redirect_scheme(attempt.url()) {
+                    attempt.error(msg)
+                } else {
+                    default_policy.redirect(attempt)
+                }
+            }));
+    }
+
+    builder.build().expect("Failed to create MCP HTTP client")
 }
 
 /// Returns `true` when `url` targets the public `mcp.newsleopard.com` host.
@@ -132,9 +178,13 @@ impl<'a> McpClient<'a> {
     ) -> Self {
         let trimmed = base_url.trim_end_matches('/');
         let base_url = trimmed.strip_suffix("/mcp").unwrap_or(trimmed).to_string();
+        let access_token = access_token.and_then(normalize_bearer_token);
+        let mcp_url = format!("{base_url}/mcp");
+        let http = build_mcp_http_client(&mcp_url, access_token.is_some());
         Self {
             client,
-            access_token: access_token.and_then(normalize_bearer_token),
+            http,
+            access_token,
             base_url,
             session_id: None,
             next_id: AtomicU64::new(1),
@@ -262,7 +312,6 @@ impl<'a> McpClient<'a> {
             "method": "notifications/initialized"
         });
         let mut req = self
-            .client
             .http
             .post(self.mcp_url())
             .header("content-type", "application/json");
@@ -413,7 +462,7 @@ impl<'a> McpClient<'a> {
         let access_token = self.access_token.clone();
         let session_id = self.session_id.clone();
         let body = serde_json::to_string(request)?;
-        let http = self.client.http.clone();
+        let http = self.http.clone();
 
         with_mcp_retry(|| {
             let url = url.clone();
@@ -433,11 +482,13 @@ impl<'a> McpClient<'a> {
                 }
 
                 let start = std::time::Instant::now();
-                let response = req
-                    .body(body)
-                    .send()
-                    .await
-                    .map_err(|e| NlError::Network(e.to_string()))?;
+                let response = req.body(body).send().await.map_err(|e| {
+                    if e.is_redirect() || e.is_builder() {
+                        NlError::Auth(format!("MCP transport security error: {e}"))
+                    } else {
+                        NlError::Network(e.to_string())
+                    }
+                })?;
                 let status = response.status().as_u16();
                 let resp_session_id = response
                     .headers()
@@ -678,6 +729,19 @@ mod tests {
             .unwrap_err();
         assert_eq!(call_err.exit_code(), 3);
         assert!(call_err.to_string().contains("non-HTTPS MCP URL"));
+    }
+
+    #[test]
+    fn test_check_bearer_redirect_scheme_blocks_http_downgrade() {
+        let https_target = reqwest::Url::parse("https://mcp.newsleopard.com/mcp").unwrap();
+        assert!(check_bearer_redirect_scheme(&https_target).is_ok());
+
+        // Same host and port (:80), downgraded scheme -> must be rejected.
+        let http_downgrade = reqwest::Url::parse("http://mcp.newsleopard.com:80/mcp").unwrap();
+        assert!(check_bearer_redirect_scheme(&http_downgrade).is_err());
+
+        let loopback_downgrade = reqwest::Url::parse("http://127.0.0.1:8787/mcp").unwrap();
+        assert!(check_bearer_redirect_scheme(&loopback_downgrade).is_err());
     }
 
     #[test]
